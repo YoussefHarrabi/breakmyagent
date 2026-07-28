@@ -1,0 +1,23 @@
+.env
+.env.local
+*.env
+!.env.example
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+node_modules/
+.next/
+out/
+
+data/real/
+*.csv
+!evals/**/*.csv
+
+.DS_Store
+
+# Machine specific symlinks into .agents/skills
+.claude/

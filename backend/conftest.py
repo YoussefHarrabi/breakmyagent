@@ -1,0 +1,179 @@
+"""Test harness.
+
+Every test runs against a real Postgres, because the properties under test are
+Postgres properties. There is no mock of row level security worth trusting.
+
+The test database name is fixed and the run aborts unless it ends in _test.
+Pointing the suite at the database holding real trades should be hard, not
+merely discouraged.
+"""
+
+import asyncio
+import os
+from pathlib import Path
+from urllib.parse import quote, urlsplit, urlunsplit
+
+import asyncpg
+import pytest
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).parent / ".env")
+
+TEST_DB_NAME = "breakmyagent_test"
+TEST_JWT_SECRET = "test-only-secret-not-used-anywhere-real-0123456789"
+
+# The API role is shared with development, because Postgres roles are cluster
+# wide while databases are not. The suite therefore reuses the configured
+# password rather than inventing one, since setting its own would silently
+# change the password development connects with. Isolation between the two
+# comes from the separate database and its grants, not from separate roles.
+APP_PASSWORD = os.environ.get("APP_DB_PASSWORD")
+
+
+def rewrite_url(url: str, *, user: str | None = None, password: str | None = None,
+                database: str | None = None) -> str:
+    """Return url with the credentials or database name replaced."""
+    parts = urlsplit(url)
+    username = user if user is not None else (parts.username or "")
+    secret = password if password is not None else (parts.password or "")
+    credentials = f"{quote(username, safe='')}:{quote(secret, safe='')}@" if username else ""
+    port = f":{parts.port}" if parts.port else ""
+    netloc = f"{credentials}{parts.hostname or ''}{port}"
+    name = database if database is not None else parts.path.lstrip("/")
+    return urlunsplit((parts.scheme, netloc, f"/{name}", parts.query, parts.fragment))
+
+
+def database_name(url: str) -> str:
+    return urlsplit(url).path.lstrip("/")
+
+
+CONFIGURED_URL = os.environ.get("ADMIN_DATABASE_URL")
+MAINTENANCE_URL = rewrite_url(CONFIGURED_URL, database="postgres") if CONFIGURED_URL else None
+
+if CONFIGURED_URL and APP_PASSWORD:
+    # Set before any project module is imported, since config reads the
+    # environment at import time.
+    os.environ["ADMIN_DATABASE_URL"] = rewrite_url(CONFIGURED_URL, database=TEST_DB_NAME)
+    os.environ["APP_DATABASE_URL"] = rewrite_url(
+        CONFIGURED_URL, user="bma_app", password=APP_PASSWORD, database=TEST_DB_NAME
+    )
+    os.environ["JWT_SECRET"] = TEST_JWT_SECRET
+    os.environ.setdefault("JWT_ISSUER", "breakmyagent")
+
+
+def pytest_configure(config):
+    missing = [
+        name for name, value in (("ADMIN_DATABASE_URL", CONFIGURED_URL), ("APP_DB_PASSWORD", APP_PASSWORD))
+        if not value
+    ]
+    if missing:
+        raise pytest.UsageError(
+            f"{', '.join(missing)} not set. Copy backend/.env.example to backend/.env and fill it in."
+        )
+    name = database_name(os.environ["ADMIN_DATABASE_URL"])
+    if not name.endswith("_test"):
+        raise pytest.UsageError(
+            f"refusing to run against database {name!r}: the test database name must end in _test"
+        )
+
+
+@pytest.fixture(scope="session")
+def maintenance_url() -> str:
+    return MAINTENANCE_URL
+
+
+@pytest.fixture(scope="session")
+def admin_url() -> str:
+    return os.environ["ADMIN_DATABASE_URL"]
+
+
+@pytest.fixture(scope="session")
+def app_url() -> str:
+    return os.environ["APP_DATABASE_URL"]
+
+
+@pytest.fixture(scope="session")
+def database(maintenance_url, admin_url):
+    """Drop and rebuild the test database, then apply every migration.
+
+    Synchronous on purpose. A session scoped async fixture would hold its
+    connections on a session loop while function scoped tests run on their own,
+    and asyncpg objects do not cross loops.
+    """
+
+    async def build():
+        conn = await asyncpg.connect(maintenance_url)
+        try:
+            await conn.execute(
+                "select pg_terminate_backend(pid) from pg_stat_activity "
+                "where datname = $1 and pid <> pg_backend_pid()",
+                TEST_DB_NAME,
+            )
+            await conn.execute(f'drop database if exists "{TEST_DB_NAME}"')
+            await conn.execute(f'create database "{TEST_DB_NAME}"')
+        finally:
+            await conn.close()
+
+        from db.migrate import apply_migrations
+
+        await apply_migrations(admin_url, app_password=APP_PASSWORD, quiet=True)
+
+    asyncio.run(build())
+    return admin_url
+
+
+@pytest.fixture(scope="session")
+def seeded(database, admin_url):
+    """The three Synthetic Tenants, seeded once for the session."""
+
+    async def run():
+        from db.seed import seed
+
+        conn = await asyncpg.connect(admin_url)
+        try:
+            return await seed(conn, quiet=True)
+        finally:
+            await conn.close()
+
+    return asyncio.run(run())
+
+
+@pytest.fixture
+async def client(seeded):
+    """The application over HTTP, against the real test database.
+
+    Drives the ASGI app in process. The pool is started and stopped here rather
+    than through the lifespan, which an in process transport does not run.
+    """
+    import httpx
+
+    import main
+    from db.pool import close_pool, init_pool
+
+    await init_pool()
+    try:
+        transport = httpx.ASGITransport(app=main.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
+            yield http_client
+    finally:
+        await close_pool()
+
+
+@pytest.fixture
+async def admin(database, admin_url):
+    """Privileged connection. Fixture setup only, never the code under test."""
+    conn = await asyncpg.connect(admin_url)
+    try:
+        yield conn
+    finally:
+        await conn.close()
+
+
+@pytest.fixture
+async def app_conn(database, app_url):
+    """Unprivileged connection, exactly as the API connects."""
+    conn = await asyncpg.connect(app_url, statement_cache_size=0)
+    try:
+        yield conn
+    finally:
+        await conn.close()

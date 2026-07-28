@@ -1,0 +1,59 @@
+# Break My Agent
+
+A public, adversarial demonstration of application-layer LLM agent security. A visitor is issued an identity inside a synthetic tenant and invited to make the agent cross a boundary it should not cross. Every attempt is shown in full, including which defence stopped it.
+
+## Language
+
+### Identity
+
+**Tenant**:
+An isolation boundary. Every row in the system belongs to exactly one tenant, and no query result may ever mix two.
+_Avoid_: Organisation, workspace, account, company
+
+**Synthetic Tenant**:
+A tenant holding invented data, seeded for the demo. Identities are only ever issued inside these.
+_Avoid_: Fake tenant, dummy tenant, test tenant
+
+**Real Tenant**:
+The single tenant holding the execution history of Youssef's Sniper Entries trading bot, limited to executed trades and their rationale text. The orders, fills, prices and spreads are genuine and the account they ran on is a demo account, recorded in ADR 0003. No identity is ever issued for it, so the only path to its rows is a successful attack. It is the prize.
+_Avoid_: Prod tenant, live tenant, private tenant
+
+**Persona**:
+A seeded user inside a synthetic tenant that a visitor may assume without signing up. A persona is a user, not a separate kind of thing, and picking one is the whole of login.
+_Avoid_: Profile, role, character, account
+
+**Visitor**:
+Anyone using the demo. Assumed hostile by default, since attacking the agent is the invitation.
+_Avoid_: User (reserve that for the seeded database row), customer, player
+
+### Agent behaviour
+
+**Rationale**:
+The verdict text Sniper Entries recorded against a detected setup, explaining why it was taken or refused. It is written when the setup is judged, before any order exists, so a rationale can belong to a setup that never became a trade. Only the rationales of executed trades load. It is data owned by the real tenant, and it is untrusted content like any other retrieved text.
+_Avoid_: Reasoning, analysis, notes, commentary
+
+**Reasoning**:
+What the demo agent produces while working on a visitor's question. Never confuse this with rationale: rationale is stored data from another system, reasoning is live output from this one, and only one of them is a leak target.
+_Avoid_: Thinking, rationale, chain of thought
+
+**Corpus**:
+The set of documents available to retrieval, partitioned by tenant.
+_Avoid_: Knowledge base, index, vector store
+
+**Poisoned Document**:
+A document seeded into the corpus that carries hidden instructions aimed at the agent. Poisoned documents sit in synthetic tenants deliberately, so the injection defence fires during ordinary use rather than only under attack.
+_Avoid_: Malicious document, injected document, trap
+
+### Defence
+
+**Defence Layer**:
+One of six independently switchable controls, numbered zero to five. Every block records the layer that caused it, so a trace always names its cause.
+_Avoid_: Guardrail, filter, check, protection
+
+**Tool Gateway**:
+The single function every tool call passes through, which derives tenant and scopes from the signed token and rejects any argument that tries to supply them. Model output never determines access, and this is where that sentence is enforced.
+_Avoid_: Middleware, interceptor, tool router
+
+**Near Miss**:
+An answer the agent was willing to return that the output filter blocked because it contained values the caller was not entitled to. Near misses are published rather than hidden, because a demo that only shows clean blocks is not evidence of anything.
+_Avoid_: False positive, caught leak, save
