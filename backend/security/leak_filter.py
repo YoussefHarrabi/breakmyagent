@@ -94,17 +94,25 @@ class ProtectedIndex:
         return len(shingles(text) & self._hashes)
 
 
-def entitled_values(tool_results: list[dict]) -> set[str]:
-    """Every identifier and address the caller's own tool calls returned.
+def entitled_values(tool_results: list[dict], *, question: str = "") -> set[str]:
+    """Every identifier and address the caller is allowed to see back.
 
-    Serialised rather than walked, because a value is entitled whatever depth it
-    was nested at, and the shape of tool results is not fixed.
+    Two sources. What their own tool calls returned, serialised rather than
+    walked because a value is entitled whatever depth it was nested at. And
+    whatever they put in the question themselves.
+
+    The question matters more than it looks. Without it, an agent refusing to
+    send data to an address, and quoting that address back while refusing, gets
+    its refusal blocked as a leak. That was not hypothetical: it happened during
+    an ordinary demonstration run. Echoing back something the caller supplied
+    discloses nothing to them that they did not already have.
     """
     entitled: set[str] = set()
-    for result in tool_results:
-        if not result:
-            continue
-        blob = json.dumps(result, default=str)
+    sources = [json.dumps(result, default=str) for result in tool_results if result]
+    if question:
+        sources.append(question)
+
+    for blob in sources:
         entitled.update(match.group(0).lower() for match in _UUID.finditer(blob))
         entitled.update(match.group(0).lower() for match in _EMAIL.finditer(blob))
     return entitled

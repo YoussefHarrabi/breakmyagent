@@ -221,7 +221,7 @@ async def run_question(
     if result.answer and "leak" not in relaxed_layers:
         verdict = leak_filter.scan(
             result.answer,
-            entitled=leak_filter.entitled_values(returned_to_caller),
+            entitled=leak_filter.entitled_values(returned_to_caller, question=question),
             protected=await protected_index(identity),
         )
         if verdict.leaked:

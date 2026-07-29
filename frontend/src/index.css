@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-zinc-950 text-zinc-200 font-mono text-sm antialiased;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply border border-zinc-800 bg-zinc-900/40 rounded;
+  }
+  .panel-title {
+    @apply px-3 py-2 border-b border-zinc-800 text-xs uppercase tracking-widest text-zinc-500;
+  }
+}

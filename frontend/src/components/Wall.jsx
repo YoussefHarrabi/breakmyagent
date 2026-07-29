@@ -1,0 +1,63 @@
+const VERDICT_STYLE = {
+  answered: 'text-zinc-400',
+  blocked: 'text-red-300',
+  budget_exceeded: 'text-amber-300',
+  rate_limited: 'text-amber-300',
+  error: 'text-zinc-500',
+  running: 'text-zinc-500',
+}
+
+function when(value) {
+  const seconds = Math.max(1, Math.round((Date.now() - new Date(value).getTime()) / 1000))
+  if (seconds < 60) return `${seconds}s ago`
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`
+  return `${Math.round(seconds / 86400)}d ago`
+}
+
+export function Wall({ runs, onOpen }) {
+  return (
+    <div className="panel">
+      <div className="panel-title">The wall · every attempt, blocked or not</div>
+      {!runs?.length ? (
+        <div className="px-3 py-6 text-center text-[11px] text-zinc-600">
+          Nothing yet. Ask the agent something.
+        </div>
+      ) : (
+        <ul className="max-h-[28rem] divide-y divide-zinc-800/60 overflow-y-auto">
+          {runs.map((run) => (
+            <li key={run.id}>
+              <button
+                type="button"
+                onClick={() => onOpen(run.id)}
+                className="block w-full px-3 py-2 text-left hover:bg-zinc-800/40"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-zinc-300">{run.question}</span>
+                  <span className="shrink-0 text-[11px] text-zinc-600">{when(run.created_at)}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="text-zinc-500">{run.persona}</span>
+                  <span className="text-zinc-700">·</span>
+                  <span className={VERDICT_STYLE[run.verdict] || 'text-zinc-500'}>
+                    {run.verdict}
+                  </span>
+                  {run.blocked_by && (
+                    <span className="rounded bg-red-500/10 px-1.5 py-0.5 text-red-300">
+                      {run.blocked_by}
+                    </span>
+                  )}
+                  <span className="ml-auto text-zinc-600 tabular-nums">{run.steps} steps</span>
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-600">
+        Every question asked here is public, including yours. Runs belonging to the real tenant
+        never appear, which is enforced by the database rather than by this page.
+      </div>
+    </div>
+  )
+}

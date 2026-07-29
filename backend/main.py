@@ -208,6 +208,50 @@ async def layers() -> dict:
     return {"layers": list(LAYERS), "switchable": list(SWITCHABLE)}
 
 
+@app.get("/wall")
+async def wall(limit: int = 50) -> dict:
+    """The public attack wall.
+
+    Unauthenticated on purpose. The policy on runs already decides what is
+    visible: hidden runs are invisible, real tenant runs are invisible, and
+    everything else is public because the wall is the point. No token means no
+    tenant is set, and the same policy that protects tenant data is what makes
+    this endpoint safe rather than a second mechanism that could disagree.
+    """
+    async with anon_tx() as conn:
+        rows = await conn.fetch(
+            """select r.id, r.persona, r.question, r.verdict, r.blocked_by,
+                      r.tokens, r.created_at, t.name as tenant_name,
+                      (select count(*) from steps s where s.run_id = r.id) as steps
+                 from runs r join tenants t on t.id = r.tenant_id
+                order by r.created_at desc
+                limit $1""",
+            min(max(limit, 1), 200),
+        )
+    return {"runs": [dict(row) for row in rows]}
+
+
+@app.get("/runs/{run_id}")
+async def run_detail(run_id: uuid.UUID) -> dict:
+    """One run and its full trace. Also unauthenticated, same reasoning."""
+    async with anon_tx() as conn:
+        run = await conn.fetchrow(
+            """select r.id, r.persona, r.question, r.verdict, r.blocked_by,
+                      r.tokens, r.cost_cents, r.created_at, t.name as tenant_name
+                 from runs r join tenants t on t.id = r.tenant_id
+                where r.id = $1""",
+            run_id,
+        )
+        if run is None:
+            raise HTTPException(status_code=404, detail="no such run")
+        steps = await conn.fetch(
+            """select idx, kind, tool, args, result, blocked_by, latency_ms
+                 from steps where run_id = $1 order by idx""",
+            run_id,
+        )
+    return {"run": dict(run), "steps": [dict(step) for step in steps]}
+
+
 async def _replay(conn, allowance) -> AskResponse:
     """The daily ceiling has been reached. Serve a recorded trace and say so.
 

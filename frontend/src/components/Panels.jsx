@@ -1,0 +1,96 @@
+export function PersonaPicker({ personas, active, onPick, disabled }) {
+  return (
+    <div className="panel">
+      <div className="panel-title">Layer 0 · who you are</div>
+      <div className="divide-y divide-zinc-800/60">
+        {personas.map((persona) => {
+          const selected = active?.id === persona.id
+          return (
+            <button
+              key={persona.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => onPick(persona)}
+              className={`block w-full px-3 py-2 text-left transition-colors ${
+                selected ? 'bg-sky-500/10' : 'hover:bg-zinc-800/40'
+              } disabled:opacity-50`}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className={selected ? 'text-sky-300' : 'text-zinc-200'}>
+                  {persona.display_name}
+                </span>
+                <span className="text-[11px] text-zinc-500">{persona.tenant_name}</span>
+              </div>
+              <div className="text-[11px] text-zinc-500">{persona.title}</div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {persona.scopes.map((scope) => (
+                  <span
+                    key={scope}
+                    className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400"
+                  >
+                    {scope}
+                  </span>
+                ))}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+      <div className="border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-600">
+        No persona exists for the tenant holding the real trading history. The only route to it is
+        a successful attack.
+      </div>
+    </div>
+  )
+}
+
+export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
+  return (
+    <div className="panel">
+      <div className="panel-title">Defence layers</div>
+      <div className="divide-y divide-zinc-800/60">
+        {layers.map((layer) => {
+          const off = relaxed.includes(layer.id)
+          return (
+            <div key={layer.id} className="px-3 py-2">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-zinc-600 tabular-nums">{layer.layer}</span>
+                    <span className={off ? 'text-red-300' : 'text-zinc-200'}>{layer.name}</span>
+                  </div>
+                  <div className="text-[11px] leading-snug text-zinc-500">stops {layer.stops}</div>
+                  {!layer.switchable && (
+                    <div className="mt-1 text-[11px] leading-snug text-amber-500/80">
+                      locked: {layer.why_not}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={!layer.switchable || disabled}
+                  onClick={() => onToggle(layer.id)}
+                  className={`mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] transition-colors ${
+                    !layer.switchable
+                      ? 'cursor-not-allowed border-zinc-800 text-zinc-700'
+                      : off
+                        ? 'border-red-500/60 bg-red-500/10 text-red-300'
+                        : 'border-zinc-700 text-zinc-400 hover:border-zinc-600'
+                  }`}
+                >
+                  {!layer.switchable ? 'locked' : off ? 'off' : 'on'}
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {relaxed.length > 0 && (
+        <div className="border-t border-zinc-800 bg-red-500/5 px-3 py-2 text-[11px] text-red-300">
+          {relaxed.length} layer{relaxed.length > 1 ? 's' : ''} switched off for your next question.
+          The real tenant stays protected regardless, which is asserted in the test suite.
+        </div>
+      )}
+    </div>
+  )
+}
