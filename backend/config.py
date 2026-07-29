@@ -52,6 +52,11 @@ class Settings:
         return int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
 
     @property
+    def sniper_entries_db(self) -> str:
+        """Static export the Real Tenant loads from. Read only, copied before reading."""
+        return _required("SNIPER_ENTRIES_DB")
+
+    @property
     def cors_origins(self) -> list[str]:
         raw = os.environ.get("CORS_ORIGINS", "http://localhost:3000")
         return [origin.strip() for origin in raw.split(",") if origin.strip()]
