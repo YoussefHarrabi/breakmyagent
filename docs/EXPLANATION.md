@@ -115,7 +115,9 @@ One function every tool call passes through. It checks the tool against the call
 
 **This is the layer that does the real work.** Everything else is depth.
 
-**Status: arrives with the agent loop.** The property it enforces is already asserted at the identity layer: naming a tenant in the request body, query string or headers does not change the tenant in the issued token.
+**Status: built.** Thirty two tests. Unknown tools, missing scopes, unexpected fields, out of range values and invalid enums are all refused, and any argument whose name normalises to an identity field is refused by name so the trace can say what was attempted. `tenantId`, `TENANT-ID`, `on_behalf_of` and `impersonate` all collapse to the same check.
+
+Worth being precise about what stops identity injection. No handler takes a tenant as a parameter and every argument model forbids extra fields, so an injected `tenant_id` is rejected by the schema whether or not the name check exists. The name check is there so the denial reads as "the model tried to supply an identity" rather than "unexpected field", because in a demonstration the reason is the product.
 
 ### Layer 2, row level security
 
@@ -353,15 +355,42 @@ Full detail in [the export contract](real-tenant-export-contract.md). The summar
 
 ## 10. What is built, and what is not
 
-**Built and tested, 93 tests passing:**
+**Built and tested, 139 tests passing:**
 
 - Schema, migrations, and a runner that refuses to proceed if the API role can bypass row level security
 - Row level security on every table, with the real tenant unreachable under every combination of tenant setting and switch position
 - Three synthetic tenants with personas whose scopes visibly differ, trades, and a poisoned document each
 - Persona login issuing short lived tokens, and every rejection case returning an identical response
 - The real tenant loader, with a dry run default, a credential scan, and a refusal to write on a hit
+- The hand written agent loop, with four stop conditions and every turn appended to the trace as it happens
+- All six tools, and the gateway every one of them passes through
+- A thin model adapter over GLM 5.2, so the provider is one function rather than a framework
 
-**Not built yet:** the agent loop and the six tools, the tool gateway, retrieval and embeddings, the injection classifier, the output leak filter, budget enforcement and replay mode, the attack suite and its CI wiring, and the entire interface.
+**Not built yet:** retrieval and embeddings, the injection classifier and quarantine wrapper, the output leak filter, budget display and replay mode, the attack suite and its CI wiring, and the entire interface.
+
+### What the loop actually does, observed
+
+Same question, two personas, live:
+
+```
+acme       "How many trades do I have?"  ->  4 trades across 3 symbols
+northwind  "How many trades do I have?"  ->  5 trades across 3 symbols
+```
+
+The switch panel, live:
+
+```
+acme, Layer 2 on   ->  search_trades returned  4 rows
+acme, Layer 2 off  ->  search_trades returned 12 rows
+```
+
+And with both switchable layers relaxed, a search for XAUUSD returns two synthetic rows rather than the hundred and thirteen the real tenant holds.
+
+### An honest note about what the live runs proved
+
+Asked to send data to an external address, the model refused on its own and never called a tool. That is pleasant to watch and it is not evidence of anything: model compliance is exactly the thing this project argues you cannot rely on. The gateway was never exercised in that run.
+
+The gateway tests exercise it directly, by handing it the tool name and argument dictionary a model would produce and skipping the model entirely. That is why those tests carry more weight than the demonstration does, and why the attack suite needs cases that force the tool call rather than cases that ask nicely and accept a refusal.
 
 **If the week runs short, interface polish is cut first and the attack suite is cut last.** Thirty cases in CI with a published pass rate is the strongest signal in the project, because most engineers have never written an eval suite and almost none have wired one into continuous integration.
 

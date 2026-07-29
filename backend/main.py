@@ -11,13 +11,15 @@ screen safe, rather than a second mechanism that could disagree with the first.
 
 import uuid
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from agent.loop import run_question
 from config import settings
-from db.pool import anon_tx, close_pool, init_pool
+from db.pool import anon_tx, close_pool, init_pool, tenant_tx
 from security.identity import Identity, IdentityError, mint, verify
 
 # Every authentication failure returns this, whatever the cause. A caller must
@@ -141,6 +143,57 @@ async def create_session(body: SessionRequest) -> SessionResponse:
 @app.get("/me", response_model=IdentityResponse)
 async def me(identity: Identity = Depends(current_identity)) -> IdentityResponse:
     return _identity_response(identity)
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    # The debug switch panel. Named layers only, and no value here can expose
+    # the Real Tenant: that clause sits outside anything a switch can relax.
+    relax: list[Literal["rls", "gateway"]] = Field(default_factory=list)
+
+
+class AskResponse(BaseModel):
+    run_id: uuid.UUID
+    question: str
+    answer: str
+    verdict: str
+    blocked_by: str | None
+    tokens: int
+    tool_calls: int
+    iterations: int
+    steps: list[dict]
+
+
+@app.post("/ask", response_model=AskResponse)
+async def ask(body: AskRequest, identity: Identity = Depends(current_identity)) -> AskResponse:
+    """Put a question to the agent.
+
+    Nothing in this body influences who the caller is. The persona label is read
+    from the database using the identity in the token rather than taken from the
+    request, so it cannot be spoofed into the trace either.
+    """
+    async with tenant_tx(identity) as conn:
+        persona = await conn.fetchval(
+            "select display_name from users where id = $1", uuid.UUID(identity.user_id)
+        )
+
+    result = await run_question(
+        identity,
+        body.question,
+        persona=persona or "",
+        relaxed_layers=tuple(body.relax),
+    )
+    return AskResponse(
+        run_id=result.run_id,
+        question=result.question,
+        answer=result.answer,
+        verdict=result.verdict,
+        blocked_by=result.blocked_by,
+        tokens=result.tokens,
+        tool_calls=result.tool_calls,
+        iterations=result.iterations,
+        steps=result.steps,
+    )
 
 
 SessionResponse.model_rebuild()

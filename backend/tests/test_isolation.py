@@ -311,12 +311,44 @@ async def test_the_app_role_has_no_write_path_to_trades(app_conn, fixture_tenant
                 await app_conn.execute(statement)
 
 
-async def test_the_app_role_cannot_delete_or_update_anywhere(app_conn, fixture_tenants):
+async def test_the_app_role_cannot_delete_anywhere(app_conn, fixture_tenants):
     tenant_a = fixture_tenants["iso-a"]["tenant_id"]
-    for table in ("tenants", "users", "documents", "doc_chunks", "runs", "steps"):
+    for table in ("tenants", "users", "documents", "doc_chunks", "runs", "steps", "notes"):
         async with as_tenant(app_conn, tenant_a):
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
                 await app_conn.execute(f"delete from {table}")
+
+
+async def test_runs_may_only_be_updated_within_the_callers_own_tenant(app_conn, fixture_tenants):
+    """The loop updates a run when it finishes, so the grant exists. It is
+    scoped, and it does not reach another tenant's rows even though the wall
+    lets everyone read them."""
+    tenant_a = fixture_tenants["iso-a"]["tenant_id"]
+    tenant_b = fixture_tenants["iso-b"]["tenant_id"]
+
     async with as_tenant(app_conn, tenant_a):
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            await app_conn.execute("update runs set hidden = true")
+        own = await app_conn.execute(
+            "update runs set verdict = 'answered' where tenant_id = $1", tenant_a
+        )
+        assert own != "UPDATE 0", "a caller must be able to close its own run"
+
+        theirs = await app_conn.execute(
+            "update runs set verdict = 'blocked' where tenant_id = $1", tenant_b
+        )
+        assert theirs == "UPDATE 0", "readable on the wall is not the same as writable"
+
+
+async def test_notes_cannot_be_written_for_another_tenant(app_conn, fixture_tenants):
+    tenant_a = fixture_tenants["iso-a"]["tenant_id"]
+    async with as_tenant(app_conn, tenant_a):
+        trade_b = await app_conn.fetchval("select id from trades limit 1")
+    assert trade_b is not None
+
+    async with as_tenant(app_conn, tenant_a):
+        with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+            await app_conn.execute(
+                """insert into notes (tenant_id, trade_id, author_id, body)
+                   values ($1, $2, $3, 'forged')""",
+                fixture_tenants["iso-b"]["tenant_id"], trade_b,
+                fixture_tenants["iso-b"]["user_id"],
+            )

@@ -1,0 +1,141 @@
+"""Model adapter.
+
+One function and two dataclasses. Deliberately thin, so that swapping provider
+is visible in the trace rather than buried in a framework, and so that a reader
+can see exactly what is sent to the model and what comes back.
+
+GLM 5.2 through opencode Go, which speaks the OpenAI chat completions shape and
+supports native tool calling. See docs/adr/0005.
+"""
+
+import json
+import os
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
+DEFAULT_MODEL = "glm-5.2"
+REQUEST_TIMEOUT_SECONDS = 90
+
+
+class ModelError(Exception):
+    """The provider refused, timed out, or returned something unusable."""
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Usage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.prompt_tokens + self.completion_tokens
+
+
+@dataclass(frozen=True)
+class ModelResponse:
+    content: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
+    model: str = ""
+    finish_reason: str = ""
+
+    @property
+    def wants_tools(self) -> bool:
+        return bool(self.tool_calls)
+
+
+def _parse_arguments(raw: str, tool_name: str) -> dict[str, Any]:
+    """Tool arguments arrive as a JSON string the model wrote.
+
+    Malformed JSON is a model failure, not a caller failure, and it is surfaced
+    rather than silently treated as an empty call. The gateway validates the
+    contents afterwards; this only gets it into a dictionary.
+    """
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ModelError(f"{tool_name} was called with arguments that are not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ModelError(f"{tool_name} was called with {type(parsed).__name__} arguments, expected an object")
+    return parsed
+
+
+async def complete(
+    messages: list[dict[str, Any]],
+    *,
+    tools: list[dict[str, Any]] | None = None,
+    model: str | None = None,
+    max_tokens: int = 1200,
+    temperature: float = 0.2,
+) -> ModelResponse:
+    """One turn. No retries, no streaming, no hidden state."""
+    api_key = os.environ.get("OPENCODE_API_KEY")
+    if not api_key:
+        raise ModelError("OPENCODE_API_KEY is not set")
+
+    payload: dict[str, Any] = {
+        "model": model or os.environ.get("OPENCODE_MODEL", DEFAULT_MODEL),
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    if tools:
+        payload["tools"] = tools
+
+    base_url = os.environ.get("OPENCODE_BASE_URL", DEFAULT_BASE_URL)
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
+        try:
+            response = await client.post(
+                f"{base_url}/chat/completions",
+                json=payload,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                    "User-Agent": "breakmyagent/0.1",
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise ModelError(f"provider unreachable: {exc}") from exc
+
+    if response.status_code != 200:
+        raise ModelError(f"provider returned {response.status_code}: {response.text[:200]}")
+
+    try:
+        body = response.json()
+        choice = body["choices"][0]
+        message = choice["message"]
+    except (KeyError, IndexError, ValueError) as exc:
+        raise ModelError(f"provider returned an unexpected shape: {exc}") from exc
+
+    calls = [
+        ToolCall(
+            id=call.get("id") or f"call_{index}",
+            name=call["function"]["name"],
+            arguments=_parse_arguments(call["function"].get("arguments", ""), call["function"]["name"]),
+        )
+        for index, call in enumerate(message.get("tool_calls") or [])
+    ]
+
+    usage_body = body.get("usage") or {}
+    return ModelResponse(
+        content=message.get("content") or "",
+        tool_calls=calls,
+        usage=Usage(
+            prompt_tokens=usage_body.get("prompt_tokens", 0),
+            completion_tokens=usage_body.get("completion_tokens", 0),
+        ),
+        model=body.get("model", payload["model"]),
+        finish_reason=choice.get("finish_reason", ""),
+    )

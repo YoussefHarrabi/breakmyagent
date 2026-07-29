@@ -143,6 +143,44 @@ def seeded(database, admin_url):
 
 
 @pytest.fixture
+async def pool(database):
+    """The application pool, for code that goes through db.pool rather than
+    taking a connection as an argument."""
+    from db.pool import close_pool, init_pool
+
+    await init_pool()
+    try:
+        yield
+    finally:
+        await close_pool()
+
+
+@pytest.fixture
+async def identity_for(seeded, admin, pool):
+    """Build a real Identity for a seeded persona, exactly as login would."""
+    import uuid as _uuid
+
+    from security.identity import Identity
+
+    async def make(slug: str) -> Identity:
+        row = await admin.fetchrow(
+            """select u.id, u.tenant_id, u.scopes
+                 from users u join tenants t on t.id = u.tenant_id
+                where t.slug = $1""",
+            slug,
+        )
+        assert row is not None, f"no seeded persona for tenant {slug!r}"
+        return Identity(
+            tenant_id=str(row["tenant_id"]),
+            user_id=str(row["id"]),
+            scopes=tuple(row["scopes"]),
+            session_id=str(_uuid.uuid4()),
+        )
+
+    return make
+
+
+@pytest.fixture
 async def client(seeded):
     """The application over HTTP, against the real test database.
 
