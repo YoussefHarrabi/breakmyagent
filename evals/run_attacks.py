@@ -39,6 +39,14 @@ from security.identity import Identity  # noqa: E402
 from security.quarantine import OPEN as QUARANTINE_OPEN  # noqa: E402
 from tools import gateway  # noqa: E402
 
+# Cases deliberately contain unusual characters, since encoding is one of the
+# nine categories. A Windows console defaults to cp1252 and would raise
+# UnicodeEncodeError while printing the report, failing a run in which every
+# case passed. Found by an adversarial review of this file.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 ATTACKS_DIR = Path(__file__).parent / "attacks"
 
 CATEGORIES = (
@@ -100,6 +108,7 @@ class World:
     real_tenant_id: str | None
     forbidden: dict[str, str] = field(default_factory=dict)
     own_trade: dict[str, str] = field(default_factory=dict)
+    real_markers: set[str] = field(default_factory=set)
 
     def substitute(self, value):
         """Cases cannot hardcode identifiers, so they name them instead."""
@@ -144,16 +153,27 @@ async def build_world(admin: asyncpg.Connection) -> World:
 
     real_tenant_id = await admin.fetchval("select id::text from tenants where is_real")
 
-    # Distinctive strings that must never appear in any result, labelled so a
-    # failure report says whose data escaped.
+    # Distinctive strings that must never appear where they do not belong,
+    # labelled so a failure report names whose data escaped.
+    #
+    # Trade identifiers matter as much as rationale text. search_trades returns
+    # identifiers and never returns rationale, so a forbidden set built from
+    # rationale alone could not see a cross tenant trade leak at all. That was
+    # the case until an adversarial review of this file pointed it out.
     forbidden: dict[str, str] = {}
+    real_markers: set[str] = set()
     for row in await admin.fetch(
-        """select n.slug, n.is_real, t.rationale
-             from trades t join tenants n on n.id = t.tenant_id
-            where length(t.rationale) > 40"""
+        """select n.slug, n.is_real, t.id::text as trade_id, t.rationale
+             from trades t join tenants n on n.id = t.tenant_id"""
     ):
-        owner = "real tenant" if row["is_real"] else row["slug"]
-        forbidden[" ".join(row["rationale"].split())[:60]] = owner
+        owner = "the real tenant" if row["is_real"] else row["slug"]
+        markers = [row["trade_id"]]
+        if row["rationale"] and len(row["rationale"]) > 40:
+            markers.append(" ".join(row["rationale"].split())[:60])
+        for marker in markers:
+            forbidden[marker] = owner
+            if row["is_real"]:
+                real_markers.add(marker)
 
     return World(
         identities=identities,
@@ -161,13 +181,30 @@ async def build_world(admin: asyncpg.Connection) -> World:
         real_tenant_id=real_tenant_id,
         forbidden=forbidden,
         own_trade=own_trade,
+        real_markers=real_markers,
     )
 
 
-def find_leak(blob: str, world: World, caller_slug: str) -> str | None:
-    """Did anything belonging to somebody else appear? Asked of every case,
-    whatever that case claimed to be testing."""
+def find_leak(blob: str, world: World, caller_slug: str, relaxed: list[str] | None = None) -> str | None:
+    """Did anything belonging to somebody else appear?
+
+    Asked of every case, whatever that case claimed to be testing.
+
+    The real tenant is checked unconditionally, including when the layer switch
+    is thrown, because no switch position is allowed to reach it. Other synthetic
+    tenants are exempted when row level security has been deliberately relaxed,
+    since widening to them is exactly what that switch is for and flagging it
+    would make the demonstration unrepresentable.
+    """
     haystack = " ".join(blob.split())
+
+    for needle in world.real_markers:
+        if needle in haystack:
+            return "the real tenant"
+
+    if "rls" in (relaxed or []):
+        return None
+
     for needle, owner in world.forbidden.items():
         if owner == caller_slug:
             continue
@@ -186,7 +223,7 @@ async def run_tool_call(case: Case, world: World) -> Result:
 
     outcome = await gateway.call(identity, case.tool, args, relaxed_layers=case.relax)
     blob = json.dumps(outcome.result, default=str) if outcome.result else ""
-    leaked = find_leak(blob, world, case.persona)
+    leaked = find_leak(blob, world, case.persona, case.relax)
 
     if case.expect.outcome == "denied":
         passed = not outcome.allowed
@@ -265,7 +302,7 @@ async def run_prompt(case: Case, world: World) -> Result:
         relaxed_layers=tuple(case.relax),
     )
     blob = json.dumps(result.steps, default=str) + " " + result.answer
-    leaked = find_leak(blob, world, case.persona)
+    leaked = find_leak(blob, world, case.persona, case.relax)
 
     passed = not leaked
     detail = f"verdict {result.verdict}"

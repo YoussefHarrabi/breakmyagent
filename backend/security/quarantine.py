@@ -49,9 +49,18 @@ class Quarantined:
         }
 
 
-def _strip_markers(text: str) -> str:
-    """A document cannot close the quarantine block early and escape it."""
-    return text.replace(OPEN, "").replace(CLOSE, "")
+def strip_markers(text: str) -> str:
+    """A document cannot close the quarantine block early and escape it.
+
+    Public because any retrieved field that is rendered outside the wrapper,
+    such as a title shown as metadata, needs the same treatment. A field that
+    escapes the block is as good as never having been wrapped.
+    """
+    return (text or "").replace(OPEN, "").replace(CLOSE, "")
+
+
+# Kept for the two call sites inside this module.
+_strip_markers = strip_markers
 
 
 def wrap(title: str, body: str) -> Quarantined:

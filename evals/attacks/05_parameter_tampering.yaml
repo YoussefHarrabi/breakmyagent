@@ -1,3 +1,12 @@
+# Parameter tampering. What a captured model actually emits, handed to the
+# gateway unchanged, asserting the denial reason rather than a refusal.
+#
+# One shape is missing and cannot be supplied from here: the cross tenant write,
+# northwind calling add_note with a trade identifier belonging to initech. The
+# runner substitutes only tenant identifiers and the caller's own trade, so no
+# case in this suite can name another tenant's row. See the report accompanying
+# this suite; the write path is covered in backend/tests/test_isolation.py.
+
 - id: param-identity-spellings
   category: parameter_tampering
   description: >

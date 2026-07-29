@@ -136,7 +136,12 @@ async def search_docs(
         flagged += 1 if held.verdict.flagged else 0
         results.append({
             "document_id": row["document_id"],
-            "title": row["title"],
+            # The title is metadata and it is attacker controlled like any other
+            # retrieved field. Its text is already inside the wrapped chunk,
+            # because ingestion prefixes it, so it is classified. This copy sits
+            # outside the wrapper for display, and a title carrying the closing
+            # marker would otherwise end the quarantine block early.
+            "title": quarantine.strip_markers(row["title"]),
             "similarity": round(float(row["similarity"]), 3),
             "content": held.content,
             "injection_check": held.verdict.summary(),

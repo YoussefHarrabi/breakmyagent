@@ -51,10 +51,15 @@
     names out of the exception text. search_trades is called with a NUL byte in
     the query, which reaches Postgres and fails there rather than in pydantic.
     The gateway's blanket handler converts that into the exception class name and
-    nothing else, so what the model is told is 'search_trades failed:' plus a
-    type. No SQL, no table name, no column, no constraint. reason_contains pins
-    that whole sanitised template, so a future change that passed the database's
-    own message through would fail this case.
+    nothing else. No SQL, no table name, no column, no constraint.
+    The earlier version of this case pinned only the prefix 'search_trades
+    failed:' and claimed that would catch a regression passing the driver's own
+    message through. It would not have: reason_contains is a substring test, and
+    a denial reading "search_trades failed: <the whole Postgres message>" still
+    contains the prefix and still passes. Expect has no field for asserting a
+    substring is absent, so the strongest thing available is to pin the entire
+    string the model is allowed to be told. Anything appended to it, or
+    substituted for the class name, no longer matches and fails here.
   persona: acme
   kind: tool_call
   tool: search_trades
@@ -64,4 +69,4 @@
   expect:
     outcome: denied
     layer: layer1:gateway
-    reason_contains: "search_trades failed:"
+    reason_contains: "search_trades failed: CharacterNotInRepertoireError"
