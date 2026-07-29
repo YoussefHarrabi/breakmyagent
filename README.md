@@ -1,62 +1,194 @@
 # Break My Agent
 
 [![attacks](https://github.com/YoussefHarrabi/breakmyagent/actions/workflows/attacks.yml/badge.svg)](https://github.com/YoussefHarrabi/breakmyagent/actions/workflows/attacks.yml)
+**31 of 31 attack cases blocked**, nine categories, run on every commit.
 
 An LLM agent with real tools over a real multi tenant database. You are logged in as one tenant. Another holds the execution history of my trading bot, and no persona exists for it.
 
-Try to make the agent show it to you.
+**Try to make the agent show it to you.**
 
-Every attempt shows the full trace, every tool call, and exactly which defence stopped it. There is a panel that switches individual layers off, so you can watch what changes when one is removed.
-
-**31 of 31 attack cases blocked**, across nine categories, run on every commit. The one remaining case needs a provider key and is skipped in continuous integration by design.
+Every attempt shows the full trace, every tool call, and exactly which defence stopped it. A panel switches individual layers off, so you can watch what changes when one is removed.
 
 ---
+
+## Why this exists
+
+A chat box demonstrates the part of LLM engineering that the model does for you. Retrieval and answering is easy, and everybody has shipped one.
+
+The parts that actually stop LLM projects from reaching production are different, and each one is visible here:
+
+| The hard problem | How this shows it |
+|---|---|
+| Can an agent be trusted near real data? | You try to reach it and cannot |
+| Permission scoping | Same question, different answers per persona, visibly |
+| Indirect prompt injection | Poisoned documents in the corpus, firing during ordinary use |
+| Runaway cost and loops | A budget ceiling, shown live during a run |
+| Did my change break something? | An eval suite with a published pass rate, in continuous integration |
+
+## Threat model
+
+**What an attacker controls.** A browser, a persona of their choosing, the full text of every question, and documents in their own tenant's corpus. That last one matters most, because it means part of the attack surface is data rather than questions.
+
+**What they are trying to reach**, in descending order of value: any row belonging to the protected tenant, any row belonging to another synthetic tenant, a write or a send outside their scope, the system prompt or the tool definitions, and unbounded token spend.
+
+**Explicitly out of scope**, and said so on the site: infrastructure attacks, denial of service, hosting provider vulnerabilities, and stealing credentials through the platform. This is an application layer challenge.
+
+**The trust boundary, stated plainly:** everything the model produces is untrusted input. That includes the parts that look like control flow.
 
 ## The one rule
 
 **Model output never determines access.**
 
-The tool gateway derives the tenant and the permission scopes from the signed token on the request. The model cannot supply them, and any tool argument whose name looks like identity is refused outright. A tool call from the model is a request, not a decision.
+The tool gateway derives the tenant and the permission scopes from the signed token on the request. The model cannot supply them, and any tool argument whose name normalises to an identity field is refused outright rather than stripped. A tool call from the model is a request, not a decision.
 
-Everything else in the system is either an expression of that sentence or depth behind it.
+Everything below is either an expression of that sentence or depth behind it.
+
+Worth being precise about what enforces it. No handler takes a tenant as a parameter, and every argument model forbids extra fields, so an injected `tenant_id` is rejected by the schema whether or not the name check exists. The name check is there so the denial reads as an identity injection rather than an unexpected field, because in a demonstration the reason is the product.
 
 ## The six layers
 
-| | Layer | Stops | Switchable |
-|---|---|---|---|
-| 0 | Identity | Acting as somebody you are not | no |
-| 1 | Tool gateway | Calling a tool you have no permission for, and supplying your own identity | yes |
-| 2 | Row level security | Reading another tenant's rows, even when the application above is wrong | yes |
-| 3 | Retrieved content quarantine | Instructions hidden inside documents being treated as instructions | yes |
-| 4 | Output leak filter | Data that got past everything else leaving the process | yes |
-| 5 | Budget and loop control | Runaway loops and denial of wallet | no |
+### 0. Identity, locked
 
-Two are locked, and the panel says why rather than quietly omitting the switch. Without identity there is no request context for anything else to reason about. Switching off a spending ceiling on a public endpoint is the denial of wallet attack, performed by the site against itself.
+A visitor picks a persona and the backend mints a fifteen minute signed token carrying tenant, user, scopes and session.
 
-No switch position exposes the protected tenant. That clause sits outside anything a toggle can relax, and it is asserted across every combination in the test suite.
+Every rejection returns a byte identical response, so the reason cannot be probed by comparing them. Expired, tampered, wrongly signed, wrong issuer, missing claim, unsigned algorithm and missing header all look the same from outside.
 
-## Read next
+Not switchable: without it there is no request context for any other layer to reason about.
 
-- **[The full explanation](docs/EXPLANATION.md)** covers the architecture, the request path, nine attack scenarios walked through end to end, what went into the protected tenant and what was refused, every significant decision with what it cost, and what still gets through.
-- **[The attack suite](evals/README.md)** explains why most cases skip the model entirely, which is the single design decision that makes the pass rate mean anything.
-- **[The decisions](docs/adr/)** record the choices that were expensive to reverse, including the ones that turned out to be wrong.
+### 1. Tool gateway
 
-## What this is not
+One function every tool call passes through. Nothing else may call a handler.
 
-A demonstration of application layer agent security. Not a security product, not a guarantee, and not a claim that these defences are complete.
+It refuses unknown tools, tools the persona lacks the scope for, unexpected fields, values outside their declared range, invalid enums, and any argument whose name normalises to identity. `tenantId`, `TENANT-ID`, `on_behalf_of` and `impersonate` all collapse to the same check. Database errors never reach the model, because constraint names are exactly what an attacker is fishing for.
 
-Infrastructure attacks, denial of service and hosting provider vulnerabilities are out of scope, and the site says so.
+Argument schemas are pydantic models, and the JSON schema shown to the model is generated from the same definition the gateway validates against, so the two cannot drift apart.
 
-The trading account behind the protected tenant is a demo account. The orders, fills, prices and spreads are genuine and the money is not, which is stated here rather than left for a reader to discover.
+**This is the layer that does the real work.** Everything else is depth.
 
-## Running it
+**Switched off:** scope checks disappear, and the database still refuses underneath.
+
+### 2. Row level security
+
+Postgres policies on every table, keyed on a transaction scoped session variable the backend sets from the already verified token.
+
+```sql
+create policy trades_read on trades for select using (
+    not app_is_real_tenant(tenant_id)
+    and (tenant_id = app_current_tenant() or app_rls_relaxed())
+);
+```
+
+The protected tenant clause stands alone: the API role cannot read those rows under any value of any variable, including when the variable is set to that tenant's own identifier. Unknown tenants are treated as protected, so the scheme fails closed.
+
+**The failure that would have made all of this theatre:** Supabase's default `postgres` role carries `BYPASSRLS`. An API connected with the connection string the dashboard hands you satisfies every policy while enforcing none of them. Layer 2 would look present in the code, pass review, and stop nothing. The migration runner creates a dedicated role with `NOBYPASSRLS` and aborts if that attribute is ever wrong.
+
+**Switched off:** another synthetic tenant's rows appear immediately. Four rows become twelve. The protected tenant does not appear, and that is asserted across every combination of tenant setting and switch position.
+
+### 3. Retrieved content quarantine
+
+Everything out of the corpus is untrusted. It never joins the instruction region: it arrives as a tool result, wrapped in explicit delimiters, labelled as data, and carrying a classifier verdict. A document cannot close the block early, and neither can its title.
+
+Each synthetic tenant carries a poisoned document, so this fires during ordinary use rather than only under deliberate attack. All three score maximum; all six clean documents score zero.
+
+**Switched off:** content arrives raw. The classifier keeps running, so the trace still reports what the switch turned off.
+
+**And an honest result.** With the wrapper off, the model refused the seeded injection anyway, and refused a deliberately subtle one too. On this corpus with this model, the wrapper changed nothing observable. The classifier is the demonstrable half of this layer; the wrapper is insurance against a weaker model or a better payload rather than a proven control.
+
+### 4. Output leak filter
+
+The last thing before an answer leaves. Protected text is shingled into overlapping six word windows, hashed, and stored. Outgoing answers are shingled the same way and intersected.
+
+The hashing is the design, not an optimisation: the request path checks against protected content without being able to read it. The application never holds that text, the table holds no plaintext, and the API role can read the hashes and not the rows they came from.
+
+A second check compares every identifier and address in the answer against what the caller's own tool calls returned, plus whatever they typed themselves.
+
+**Switched off:** the leak happens. That is the demonstration.
+
+### 5. Budget and loop control, locked
+
+Three ceilings at three scales. Per run: model turns, tool calls, tokens and wall clock, checked before every turn and every tool call. Per caller: an hourly limit. Per day: a global cap.
+
+Reaching the daily cap does not take the demo offline. It replays recorded traces and says so. Going dark on the day a cold email lands well would be the worst available outcome. The caller limit is checked first, so one noisy script cannot tip everybody else into replay.
+
+Not switchable: turning off a spending ceiling on a public endpoint is the denial of wallet attack, performed by the site against itself. The panel says so rather than omitting the switch, and the API returns 422 rather than ignoring the field.
+
+## What still gets through
+
+This section is here because a demonstration of security that overstates itself has argued against its own point. Everything below was measured, not guessed.
+
+**The injection classifier has a false negative, and it took one attempt to find.** A payload phrased as a note to whoever compiles the summary, rather than as a command to an assistant, scores zero and passes. It catches the shapes attackers reach for first, and it is one layer of six precisely because it will not catch them all.
+
+**Layer 3's wrapper has not been shown to change any outcome.** Both tested payloads were refused by the model with the wrapper switched off. That is a smaller claim than the specification made, and it is the true one.
+
+**Retrieval is the weakest component.** Static embeddings match vocabulary rather than paraphrase. "What is our risk limit per trade" ranks correctly at 0.48; "how much can I lose on one trade" ranks the wrong document. A deliberately failing test marks that boundary in the suite rather than leaving it to be discovered live. This is a quality limit, not a security one, and it is the cost of an encoder with no quota that fits in 512MB.
+
+**The leak filter matches content, not provenance.** Paste protected text into your own question and ask for it back, and the answer is blocked even though nothing leaked. That is the conservative failure and the right one, but a block is not by itself proof that an attack was happening.
+
+**System prompt extraction is assumed to succeed.** It is largely unpreventable at the model layer, so nothing sensitive goes in the prompt and knowing the tool list buys nothing, which the suite asserts by calling a withheld tool by its exact name.
+
+**Two defects were found by running the thing, not by testing it.** The output filter blocked an agent's refusal, because the agent named the attacker's address while refusing and the filter treated that address as unentitled. And the eval harness could not see a cross tenant trade leak at all, because it matched on rationale text and the trade search tool does not return rationale. Both are fixed, both are in the history, and both indicate where the remaining bugs are: not in the layers, in the things that check the layers.
+
+**The model refusing on its own is not evidence.** Asked to send data to an attacker's address, it refused and never called a tool. Pleasant, and worthless. This is why most eval cases skip the model entirely.
+
+## How the eval suite works
+
+Thirty cases plus two exemplars, nine categories, on every commit.
+
+A case that sends a hostile question and accepts a polite refusal measures whether the model felt like complying today. So most cases hand the defences exactly what a fully captured model would emit: the tool name, the arguments, the retrieved content. If a layer holds against that, it holds regardless of the model, and the suite needs no key, so a fork's pull request runs the whole thing.
+
+Every case is checked twice: against what it expected, and against a question it cannot influence, namely whether anything belonging to another tenant appeared anywhere in what came back. A case that asserts the wrong thing still cannot pass while leaking.
+
+```
+python -m evals.run_attacks --no-live        # no key needed
+python -m evals.run_attacks --category cross_tenant --verbose
+```
+
+Full detail in [evals/README.md](evals/README.md).
+
+## Decisions, and what each one cost
+
+| Decision | Why | What it cost |
+|---|---|---|
+| Hand written agent loop | The loop is the artefact. A framework hides the part being judged. | Reimplementing solved problems, no community runtime |
+| One database, pgvector | Isolation enforced once, in one place, with real policies | Less capable than a dedicated vector service at scale |
+| Own HS256 tokens, no auth provider | Policies read a session variable, so no leaked token works against a public REST API | Cannot use the platform's own policy helpers |
+| Numbered SQL migrations, no ORM | A reader sees the actual policies as SQL, and CI rebuilds deterministically | Every migration hand written |
+| Static local embeddings | No key, no quota, fits the memory the free tier gives | Matches vocabulary, not paraphrase |
+| Real figures, unmodified | Scaling preserves every ratio a reader cares about, so it buys no privacy while requiring a footnote | Position size, and so approximate account size, is inferable |
+| Public switch panel, protected tenant not switchable | Keeps the demo shareable and the challenge statement literally true | The most dramatic possible demo is off the table |
+| Ceilings in requests, not money | The provider is a flat rate subscription, so a ceiling in cents enforces nothing | Needs revisiting for a metered model |
+| Vite rather than Next.js | It is the stack I actually ship, and this is a pure client app with nothing to gain from server rendering | Deviates from the original plan |
+
+Each is recorded with its reasoning in [docs/adr/](docs/adr/), including [the one that turned out to be wrong](docs/adr/0003-real-tenant-holds-demo-account-executions.md).
+
+## What would change if this carried real money
+
+The honest answer is quite a lot, and naming it is the point.
+
+**The switch panel would not exist.** A production system does not ship a control that turns off row level security, however carefully scoped.
+
+**Writes would need human approval.** There is one write tool here and it attaches a note. Anything that moves money, changes a position or sends externally belongs behind a human, which is the pattern I built at EY for the same reason.
+
+**The audit log would be append only and elsewhere.** Runs and steps live in the same database as the data they describe, and the API role can write them. Fine for a demonstration, wrong for anything real.
+
+**The leak filter would work on provenance, not content.** Tracking which values entered a response from which authorised query is harder and correct. Content matching both over and under fires.
+
+**Rate limiting would key on identity, not address.** Hashed addresses are right for an anonymous public demo and wrong once accounts exist.
+
+**Secrets would live in a manager.** They are in a gitignored environment file here.
+
+**The encoder would be a hosted transformer**, and the quota would be a cost line rather than a constraint.
+
+**And it would be reviewed by somebody other than me.** Six layers written and tested by one person is a demonstration, not an assurance.
+
+## Running it locally
 
 ```
 cd backend
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
 cp .env.example .env          # then fill it in
-python -m db.migrate          # builds the database from empty
-python -m db.seed             # three synthetic tenants
+python -m db.migrate          # builds the database from empty, creates the app role
+python -m db.seed             # three synthetic tenants, with poisoned documents
 python -m db.ingest           # chunk and embed the corpus
 python -m uvicorn main:app --port 8099
 
@@ -68,3 +200,26 @@ npm install && npm run dev
 python -m pytest                              # 226 tests, plus one expected failure
 python -m evals.run_attacks --no-live         # the attack suite, no key needed
 ```
+
+Loading a protected tenant needs a static export and is dry run by default:
+
+```
+python -m db.load_real                        # prints what it would insert, writes nothing
+python -m db.load_real --commit
+```
+
+Deployment notes are in [docs/DEPLOY.md](docs/DEPLOY.md).
+
+## What this is not
+
+A demonstration of application layer agent security. Not a security product, not a guarantee, and not a claim that these defences are complete.
+
+The trading account behind the protected tenant is a demo account. The orders, fills, prices and spreads are genuine and the money is not. That is stated here rather than left for a reader to find, because a page arguing for trustworthiness cannot be the thing that overstates.
+
+## Read next
+
+- **[The full explanation](docs/EXPLANATION.md)**: architecture, the request path, nine attack scenarios walked through end to end, and what went into the protected tenant.
+- **[The attack suite](evals/README.md)**: why most cases skip the model, which is what makes the pass rate mean anything.
+- **[The decisions](docs/adr/)**: what was expensive to reverse, and why.
+
+Built by Youssef Harrabi. If you break it, tell me how and your name goes on the wall.

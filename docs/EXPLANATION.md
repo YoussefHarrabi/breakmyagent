@@ -391,8 +391,12 @@ Full detail in [the export contract](real-tenant-export-contract.md). The summar
 - The output leak filter, checking answers against hashed protected content it cannot itself read
 - Budget ceilings per run, per caller and per day, with replay instead of going dark
 - The switch panel, including what it refuses to switch and why
+- The attack suite, thirty cases across nine categories, wired into continuous integration
+- The interface: persona picker, switch panel, trace viewer, budget bar and the public wall
 
-**Not built yet:** the attack suite and its continuous integration wiring, and the entire interface.
+**Not built:** streaming. A run shows a spinner and then the whole trace at once, rather than steps appearing as they happen. Server sent events would be the upgrade, and the loop already writes steps to the database as it goes, so the data is there.
+
+**Not done:** deployment. Supabase, Render and Netlify each need an account and each holds a credential, so [the deployment notes](DEPLOY.md) describe it rather than automating it.
 
 **The switch panel, as it stands:**
 
