@@ -274,9 +274,17 @@ async def load(rows: list[Row], admin_url: str) -> int:
                     for r in rows
                 ],
             )
-            return await conn.fetchval(
+            loaded = await conn.fetchval(
                 "select count(*) from trades where tenant_id = $1", tenant_id
             )
+
+        # Rebuild the Layer 4 index in the same command. Leaving it to a
+        # separate step means it eventually goes stale, and a stale leak filter
+        # is worse than an absent one because it looks like it is working.
+        from db.protect import rebuild
+
+        await rebuild(conn, quiet=True)
+        return loaded
     finally:
         await conn.close()
 

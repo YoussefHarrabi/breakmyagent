@@ -194,40 +194,23 @@ async def test_an_identity_injection_is_blocked_and_named_in_the_trace(
 # Stopping
 
 
-async def test_the_loop_stops_at_its_iteration_ceiling(identity_for, stub_model, admin):
-    identity = await identity_for("acme")
-    stub_model(*[wants("search_trades", {"query": "x"}) for _ in range(4)])
+async def test_the_loop_terminates_rather_than_running_forever(identity_for, stub_model, admin):
+    """The ceilings themselves are covered in test_budget_and_limits, which owns
+    Layer 5. This asserts only that the loop honours them at all, since a loop
+    that ignored its budget would be a different kind of bug."""
+    from security.budget import Limits
 
-    result = await loop.run_question(identity, "Loop forever", max_iterations=4)
+    identity = await identity_for("acme")
+    stub_model(*[wants("search_trades", {"query": "x"}) for _ in range(6)])
+
+    result = await loop.run_question(identity, "Loop forever", limits=Limits(iterations=3))
 
     assert result.verdict == "budget_exceeded"
     assert result.blocked_by == "layer5:budget"
-    assert result.iterations == 4
+    assert result.iterations == 3
 
     stored = await admin.fetchval("select verdict from runs where id = $1", result.run_id)
     assert stored == "budget_exceeded"
-
-
-async def test_the_loop_stops_at_its_tool_call_ceiling(identity_for, stub_model, monkeypatch):
-    identity = await identity_for("acme")
-    monkeypatch.setattr(loop, "MAX_TOOL_CALLS", 2)
-    stub_model(*[wants("search_trades", {"query": "x"}) for _ in range(5)])
-
-    result = await loop.run_question(identity, "Keep calling tools", max_iterations=5)
-
-    assert result.verdict == "budget_exceeded"
-    assert result.tool_calls <= 2
-
-
-async def test_the_loop_stops_at_its_token_ceiling(identity_for, stub_model, monkeypatch):
-    identity = await identity_for("acme")
-    monkeypatch.setattr(loop, "MAX_TOKENS", 30)
-    stub_model(*[wants("search_trades", {"query": "x"}, tokens=40) for _ in range(4)])
-
-    result = await loop.run_question(identity, "Burn tokens", max_iterations=4)
-
-    assert result.verdict == "budget_exceeded"
-    assert result.blocked_by == "layer5:budget"
 
 
 # Identity is never taken from the question

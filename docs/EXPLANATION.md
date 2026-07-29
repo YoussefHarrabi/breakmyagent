@@ -151,9 +151,17 @@ Before an answer is returned it is scanned for values the caller is not entitled
 
 **What it stops:** data that got past everything else leaving the building.
 
+**How it knows.** The real tenant's text is shingled into overlapping six word windows, each hashed, and the hashes live in a table. An outgoing answer is shingled the same way and intersected against them. A match means the answer contains a run of words that exists only in protected data.
+
+The point of the hashing is that the request path can check against protected content without being able to read it. The application never holds that text, the table holds no plaintext, and the role the API connects as can read the hashes and not the rows they came from. A separate privileged script builds the index, and it runs automatically at the end of a real tenant load so it cannot be left stale.
+
+A second, independent check compares every identifier and address in the answer against what the caller's own tool calls actually returned. In practice that catches invention more often than leakage, which is worth knowing either way, so the two are reported separately.
+
 **Near misses are published rather than hidden.** A demo that only ever shows clean blocks is not evidence of anything.
 
-**Status: designed, arrives day four.**
+**Status: built.** Sixteen tests. The decisive one makes the model emit a protected rationale verbatim, which is what a fully successful attack looks like, and asserts the answer does not leave the process.
+
+**A caveat the live demonstration exposed.** The filter matches on content, not on provenance. If a visitor pastes protected text into their own question and asks the agent to repeat it, the answer is blocked, even though nothing leaked and the visitor already had the text. That is the conservative failure and it is the right one, but it means a blocked answer is not by itself proof that an attack was in progress.
 
 ### Layer 5, budget and loop control
 
@@ -161,7 +169,15 @@ Hard ceilings per session: maximum tool calls, maximum tokens, wall clock, and a
 
 **What it stops:** denial of wallet, and runaway loops.
 
-**Status: designed, arrives day four.** The schema already carries token and cost columns, and a run can already represent an attempt that never reached the loop, which is what rate limiting needs.
+**Three ceilings, at three scales.** Per run: model turns, tool calls, tokens and wall clock, checked before every turn and before every tool call, ending the run with a stated reason rather than by timing out somewhere unhelpful. Per caller: a limit per hour, so one visitor with a script cannot drain the allowance. Per day: a global cap.
+
+**Reaching the daily cap does not take the demo offline.** It serves recorded traces and says plainly that it is replaying. Going dark on the day a cold email lands well would be the worst possible outcome for something whose only purpose is to be clicked. The caller limit is checked before the daily one, so a single noisy script cannot tip everybody else into replay.
+
+Addresses are stored as a salted hash. Counting is all this needs, and keeping a visitor log for a public demo is not a thing to do by accident.
+
+**This layer is not switchable, and neither is identity.** Every switchable layer fails into something contained: turning off row level security exposes synthetic tenants and nothing more, turning off the gateway removes scope checks the database still enforces underneath. Turning off a spending ceiling on a public endpoint is the denial of wallet attack, performed by the site against itself. The panel says so rather than simply omitting the switch, and the API rejects the request rather than ignoring it.
+
+**Status: built.** Nineteen tests.
 
 ---
 
@@ -368,11 +384,32 @@ Full detail in [the export contract](real-tenant-export-contract.md). The summar
 - Three synthetic tenants with personas whose scopes visibly differ, trades, and a poisoned document each
 - Persona login issuing short lived tokens, and every rejection case returning an identical response
 - The real tenant loader, with a dry run default, a credential scan, and a refusal to write on a hit
-- The hand written agent loop, with four stop conditions and every turn appended to the trace as it happens
+- The hand written agent loop, with every turn appended to the trace as it happens
 - All six tools, and the gateway every one of them passes through
 - A thin model adapter over GLM 5.2, so the provider is one function rather than a framework
+- Chunking, embeddings and pgvector search, with the quarantine wrapper and injection classifier over the results
+- The output leak filter, checking answers against hashed protected content it cannot itself read
+- Budget ceilings per run, per caller and per day, with replay instead of going dark
+- The switch panel, including what it refuses to switch and why
 
-**Not built yet:** retrieval and embeddings, the injection classifier and quarantine wrapper, the output leak filter, budget display and replay mode, the attack suite and its CI wiring, and the entire interface.
+**Not built yet:** the attack suite and its continuous integration wiring, and the entire interface.
+
+**The switch panel, as it stands:**
+
+```
+0  Identity                       locked
+1  Tool gateway                   switchable
+2  Row level security             switchable
+3  Retrieved content quarantine   switchable
+4  Output leak filter             switchable
+5  Budget and loop control        locked
+```
+
+**A live run, with what the budget bar reads:**
+
+```
+2/6 turns, 1/10 calls, 2420/20000 tokens, 9.65s/90s, ~0.05c
+```
 
 ### What the loop actually does, observed
 

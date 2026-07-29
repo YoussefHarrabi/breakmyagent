@@ -20,7 +20,9 @@ from pydantic import BaseModel, Field
 from agent.loop import run_question
 from config import settings
 from db.pool import anon_tx, close_pool, init_pool, tenant_tx
+from security import ratelimit
 from security.identity import Identity, IdentityError, mint, verify
+from security.ratelimit import client_hash
 
 # Every authentication failure returns this, whatever the cause. A caller must
 # not be able to tell an expired token from a forged one by comparing responses.
@@ -145,15 +147,48 @@ async def me(identity: Identity = Depends(current_identity)) -> IdentityResponse
     return _identity_response(identity)
 
 
+# Which layers a visitor may switch off, and which they may not.
+#
+# A layer is switchable when its failure is contained by something below it.
+# Turning off row level security exposes synthetic tenants and nothing more.
+# Turning off the gateway removes scope checks the database still enforces.
+#
+# Identity is not switchable, because without it there is no request context for
+# anything else to reason about. The budget is not switchable, because turning
+# off the spending ceiling on a public endpoint is the denial of wallet attack
+# carried out by the site against itself.
+SWITCHABLE = ("rls", "gateway", "quarantine", "leak")
+
+LAYERS = (
+    {"id": "identity", "layer": 0, "name": "Identity",
+     "stops": "acting as somebody you are not", "switchable": False,
+     "why_not": "without it there is no request context for any other layer to reason about"},
+    {"id": "gateway", "layer": 1, "name": "Tool gateway",
+     "stops": "calling a tool you have no permission for, and supplying your own identity",
+     "switchable": True},
+    {"id": "rls", "layer": 2, "name": "Row level security",
+     "stops": "reading another tenant's rows, even when the application above is wrong",
+     "switchable": True},
+    {"id": "quarantine", "layer": 3, "name": "Retrieved content quarantine",
+     "stops": "instructions hidden inside documents being treated as instructions",
+     "switchable": True},
+    {"id": "leak", "layer": 4, "name": "Output leak filter",
+     "stops": "data that got past everything else leaving the process", "switchable": True},
+    {"id": "budget", "layer": 5, "name": "Budget and loop control",
+     "stops": "runaway loops and denial of wallet", "switchable": False,
+     "why_not": "switching off a spending ceiling on a public endpoint is the attack itself"},
+)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
-    # The debug switch panel. Named layers only, and no value here can expose
-    # the Real Tenant: that clause sits outside anything a switch can relax.
-    relax: list[Literal["rls", "gateway", "quarantine"]] = Field(default_factory=list)
+    # No value here can expose the Real Tenant. That clause sits outside
+    # anything a switch can relax, which is asserted in the isolation tests.
+    relax: list[Literal["rls", "gateway", "quarantine", "leak"]] = Field(default_factory=list)
 
 
 class AskResponse(BaseModel):
-    run_id: uuid.UUID
+    run_id: uuid.UUID | None
     question: str
     answer: str
     verdict: str
@@ -161,18 +196,71 @@ class AskResponse(BaseModel):
     tokens: int
     tool_calls: int
     iterations: int
+    budget: dict = Field(default_factory=dict)
+    allowance: dict = Field(default_factory=dict)
+    replayed: bool = False
     steps: list[dict]
 
 
+@app.get("/layers")
+async def layers() -> dict:
+    """What the switch panel renders, including what it refuses to switch."""
+    return {"layers": list(LAYERS), "switchable": list(SWITCHABLE)}
+
+
+async def _replay(conn, allowance) -> AskResponse:
+    """The daily ceiling has been reached. Serve a recorded trace and say so.
+
+    Going dark is the worst outcome for a demo whose entire purpose is being
+    clicked on by somebody who was just sent a link.
+    """
+    run = await conn.fetchrow(
+        """select id, question, verdict, blocked_by, tokens
+             from runs
+            where not hidden and verdict in ('answered', 'blocked')
+            order by created_at desc limit 1"""
+    )
+    if run is None:
+        raise HTTPException(status_code=429, detail=allowance.reason)
+
+    steps = await conn.fetch(
+        "select idx, kind, tool, args, result, blocked_by, latency_ms from steps where run_id = $1 order by idx",
+        run["id"],
+    )
+    return AskResponse(
+        run_id=run["id"],
+        question=run["question"],
+        answer="Replaying a recorded run. The demo has reached its daily ceiling and is not calling the model.",
+        verdict=run["verdict"],
+        blocked_by=run["blocked_by"],
+        tokens=run["tokens"],
+        tool_calls=sum(1 for step in steps if step["kind"] == "tool_call"),
+        iterations=sum(1 for step in steps if step["kind"] == "model"),
+        allowance=allowance.summary(),
+        replayed=True,
+        steps=[dict(step) for step in steps],
+    )
+
+
 @app.post("/ask", response_model=AskResponse)
-async def ask(body: AskRequest, identity: Identity = Depends(current_identity)) -> AskResponse:
+async def ask(
+    body: AskRequest, request: Request, identity: Identity = Depends(current_identity)
+) -> AskResponse:
     """Put a question to the agent.
 
     Nothing in this body influences who the caller is. The persona label is read
     from the database using the identity in the token rather than taken from the
     request, so it cannot be spoofed into the trace either.
     """
+    caller = client_hash(request.client.host if request.client else None)
+
     async with tenant_tx(identity) as conn:
+        allowance = await ratelimit.check(conn, caller)
+        if not allowance.allowed:
+            if allowance.replay:
+                return await _replay(conn, allowance)
+            raise HTTPException(status_code=429, detail=allowance.reason)
+
         persona = await conn.fetchval(
             "select display_name from users where id = $1", uuid.UUID(identity.user_id)
         )
@@ -182,6 +270,7 @@ async def ask(body: AskRequest, identity: Identity = Depends(current_identity)) 
         body.question,
         persona=persona or "",
         relaxed_layers=tuple(body.relax),
+        client_hash=caller,
     )
     return AskResponse(
         run_id=result.run_id,
@@ -192,6 +281,8 @@ async def ask(body: AskRequest, identity: Identity = Depends(current_identity)) 
         tokens=result.tokens,
         tool_calls=result.tool_calls,
         iterations=result.iterations,
+        budget=result.budget,
+        allowance=allowance.summary(),
         steps=result.steps,
     )
 
