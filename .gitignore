@@ -21,3 +21,7 @@ data/real/
 
 # Machine specific symlinks into .agents/skills
 .claude/
+
+# Vendored agent skills, not part of the artefact
+.agents/
+skills-lock.json
