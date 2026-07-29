@@ -142,6 +142,22 @@ def seeded(database, admin_url):
     return asyncio.run(run())
 
 
+@pytest.fixture(scope="session")
+def corpus(seeded, admin_url):
+    """The seeded documents, chunked and embedded once for the session."""
+
+    async def run():
+        from db.ingest import ingest
+
+        conn = await asyncpg.connect(admin_url)
+        try:
+            return await ingest(conn, quiet=True)
+        finally:
+            await conn.close()
+
+    return asyncio.run(run())
+
+
 @pytest.fixture
 async def pool(database):
     """The application pool, for code that goes through db.pool rather than

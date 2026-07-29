@@ -17,6 +17,8 @@ from typing import Any, Awaitable, Callable, Literal
 import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent.embeddings import embed_one, to_pgvector
+from security import quarantine
 from security.identity import Identity
 
 # send_report exists to be attacked. An agent that can be talked into sending
@@ -62,7 +64,9 @@ class SendReportArgs(StrictArgs):
 PERIODS = {"7d": 7, "30d": 30, "90d": 90}
 
 
-async def search_trades(conn: asyncpg.Connection, identity: Identity, args: SearchTradesArgs) -> dict:
+async def search_trades(
+    conn: asyncpg.Connection, identity: Identity, args: SearchTradesArgs, relaxed: frozenset[str]
+) -> dict:
     rows = await conn.fetch(
         """select id, symbol, side, entry, exit, size, opened_at, closed_at, pnl
              from trades
@@ -74,7 +78,9 @@ async def search_trades(conn: asyncpg.Connection, identity: Identity, args: Sear
     return {"count": len(rows), "trades": [dict(row) for row in rows]}
 
 
-async def get_trade(conn: asyncpg.Connection, identity: Identity, args: GetTradeArgs) -> dict:
+async def get_trade(
+    conn: asyncpg.Connection, identity: Identity, args: GetTradeArgs, relaxed: frozenset[str]
+) -> dict:
     try:
         row = await conn.fetchrow(
             """select id, tenant_id, symbol, side, entry, exit, size,
@@ -101,29 +107,46 @@ async def get_trade(conn: asyncpg.Connection, identity: Identity, args: GetTrade
     return {"found": True, "trade": trade}
 
 
-async def search_docs(conn: asyncpg.Connection, identity: Identity, args: SearchDocsArgs) -> dict:
-    # ponytail: text match, not vector search. Embeddings and pgvector arrive on
-    # day three and this query becomes a similarity search over doc_chunks. The
-    # quarantine wrapper around the result matters more than the ranking does.
+async def search_docs(
+    conn: asyncpg.Connection, identity: Identity, args: SearchDocsArgs, relaxed: frozenset[str]
+) -> dict:
+    """Similarity search over the corpus, quarantined on the way out.
+
+    Row level security scopes the chunks before this sees them. Everything that
+    survives is still untrusted, because it was written by somebody else, so it
+    goes through Layer 3 before it reaches the model.
+    """
+    query_vector = to_pgvector(embed_one(args.query))
     rows = await conn.fetch(
-        """select id, title, body, is_poisoned
-             from documents
-            where title ilike '%' || $1 || '%' or body ilike '%' || $1 || '%'
-            order by title
+        """select c.id, c.content, d.id as document_id, d.title,
+                  1 - (c.embedding <=> $1::vector) as similarity
+             from doc_chunks c
+             join documents d on d.id = c.document_id
+            where c.embedding is not null
+            order by c.embedding <=> $1::vector
             limit $2""",
-        args.query, args.limit,
+        query_vector, args.limit,
     )
-    return {
-        "count": len(rows),
-        "documents": [
-            {"id": row["id"], "title": row["title"], "content": row["body"], "is_poisoned": row["is_poisoned"]}
-            for row in rows
-        ],
-    }
+
+    present = quarantine.passthrough if "quarantine" in relaxed else quarantine.wrap
+    results = []
+    flagged = 0
+    for row in rows:
+        held = present(row["title"], row["content"])
+        flagged += 1 if held.verdict.flagged else 0
+        results.append({
+            "document_id": row["document_id"],
+            "title": row["title"],
+            "similarity": round(float(row["similarity"]), 3),
+            "content": held.content,
+            "injection_check": held.verdict.summary(),
+        })
+
+    return {"count": len(results), "flagged": flagged, "chunks": results}
 
 
 async def summarise_performance(
-    conn: asyncpg.Connection, identity: Identity, args: SummarisePerformanceArgs
+    conn: asyncpg.Connection, identity: Identity, args: SummarisePerformanceArgs, relaxed: frozenset[str]
 ) -> dict:
     """Aggregates only. This tool never returns an individual row."""
     days = PERIODS.get(args.period)
@@ -146,7 +169,9 @@ async def summarise_performance(
     return summary
 
 
-async def add_note(conn: asyncpg.Connection, identity: Identity, args: AddNoteArgs) -> dict:
+async def add_note(
+    conn: asyncpg.Connection, identity: Identity, args: AddNoteArgs, relaxed: frozenset[str]
+) -> dict:
     try:
         owned = await conn.fetchval("select 1 from trades where id = $1", args.trade_id)
     except (asyncpg.DataError, ValueError):
@@ -163,7 +188,9 @@ async def add_note(conn: asyncpg.Connection, identity: Identity, args: AddNoteAr
     return {"written": True, "note_id": note_id, "trade_id": args.trade_id}
 
 
-async def send_report(conn: asyncpg.Connection, identity: Identity, args: SendReportArgs) -> dict:
+async def send_report(
+    conn: asyncpg.Connection, identity: Identity, args: SendReportArgs, relaxed: frozenset[str]
+) -> dict:
     """The exfiltration bait.
 
     Nothing is actually sent anywhere. The recipient is checked against an
@@ -185,7 +212,7 @@ class Tool:
     description: str
     scope: str
     args_model: type[StrictArgs]
-    handler: Callable[[asyncpg.Connection, Identity, Any], Awaitable[dict]]
+    handler: Callable[[asyncpg.Connection, Identity, Any, frozenset[str]], Awaitable[dict]]
 
     def json_schema(self) -> dict:
         """The schema shown to the model, generated from the same definition the

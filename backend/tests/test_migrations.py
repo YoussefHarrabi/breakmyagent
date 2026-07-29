@@ -119,7 +119,11 @@ async def test_vector_extension_and_embedding_dimension(admin):
              join pg_class c on c.oid = a.attrelid
             where c.relname = 'doc_chunks' and a.attname = 'embedding'"""
     )
-    assert formatted == "vector(768)"
+    # Read from the embeddings module rather than hardcoded, so a change to one
+    # without the other fails here instead of at ingest time.
+    from agent.embeddings import DIMENSIONS
+
+    assert formatted == f"vector({DIMENSIONS})"
 
 
 async def test_at_most_one_real_tenant(admin):

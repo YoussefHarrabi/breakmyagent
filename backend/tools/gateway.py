@@ -133,7 +133,7 @@ async def call(
 
     try:
         async with tenant_tx(identity, relaxed_layers=relaxed) as conn:
-            result = await tool.handler(conn, identity, parsed)
+            result = await tool.handler(conn, identity, parsed, frozenset(relaxed))
     except PermissionError as exc:
         # A handler's own ownership re-check failed, which means a layer below
         # this one let something through. Loud on purpose.

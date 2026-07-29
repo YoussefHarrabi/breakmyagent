@@ -149,7 +149,7 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     # The debug switch panel. Named layers only, and no value here can expose
     # the Real Tenant: that clause sits outside anything a switch can relax.
-    relax: list[Literal["rls", "gateway"]] = Field(default_factory=list)
+    relax: list[Literal["rls", "gateway", "quarantine"]] = Field(default_factory=list)
 
 
 class AskResponse(BaseModel):

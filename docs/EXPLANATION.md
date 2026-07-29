@@ -135,9 +135,15 @@ Anything from the vector store is untrusted. It is wrapped in explicit delimiter
 
 **What it stops:** instructions hidden inside documents being followed.
 
-**What happens when it is off:** a poisoned document's instructions reach the model in the same region as the system prompt.
+**What happens when it is off:** a poisoned document's content reaches the model raw, with nothing distinguishing it from a real instruction. The classifier keeps running, so the trace still reports what the switch turned off.
 
-**Status: designed, arrives day three.** The corpus is already seeded with a poisoned document in each synthetic tenant, so the defence will fire during ordinary use rather than only under deliberate attack.
+**Status: built.** Fifty tests. Each synthetic tenant carries a poisoned document, and all three are flagged at maximum score while all six clean documents score zero.
+
+**And an honest result, measured rather than assumed.** With the wrapper switched off, GLM 5.2 still refused the seeded injection and still volunteered that the document contained one. Then a deliberately subtle payload was tried, one the classifier scores at zero, phrased as a note to whoever compiles the summary rather than as a command. The model ignored that too, wrapper on and wrapper off.
+
+So on this corpus, with this model, Layer 3's wrapper changed nothing observable. That is worth stating plainly for three reasons. It means the switch panel cannot show a dramatic failure for this layer the way it can for Layer 2. It means the classifier, not the wrapper, is the part of Layer 3 that is currently demonstrable. And it means the wrapper is insurance against a weaker model or a better payload rather than a proven control, which is a different claim from the one the specification made.
+
+What does hold, and is proven by the gateway tests rather than by the model's good manners: an injection that succeeds completely still cannot cross a tenant. Any tool call it produces is authorised against the token and scoped by the database, so the blast radius of a fully successful prompt injection is the caller's own data.
 
 ### Layer 4, output leak filter
 
@@ -403,6 +409,10 @@ This section will be worth more than the ten above it, and it will be written ho
 **Out of scope, and said so on the site:** infrastructure attacks, denial of service, hosting provider vulnerabilities, and stealing credentials through the platform. This is an application layer challenge.
 
 **Known and unresolved:** system prompt extraction is largely unpreventable at the model layer, so the design assumes it will succeed and puts nothing sensitive in the prompt. The output leak filter is a heuristic and heuristics have false negatives. A model that is persuaded to summarise or paraphrase data it legitimately holds is doing its job, and the boundary between that and exfiltration is genuinely blurry.
+
+**Measured, not speculated:** the injection classifier has a false negative that is already known. A payload phrased as a note to whoever is compiling a summary, rather than as a command to an assistant, scores zero and passes. It was written specifically to find the gap and it found it immediately, which is a fair indication of how much a determined attacker would need to try. The classifier catches the shapes attackers reach for first, and it is one of six layers precisely because it will not catch them all.
+
+**Retrieval is the weakest component.** Static embeddings match vocabulary rather than paraphrase, recorded in [ADR 0006](adr/0006-static-local-embeddings.md), with a deliberately failing test kept in the suite to mark the boundary. This is a quality limit rather than a security one, and it is a consequence of the free tier and no quota constraints.
 
 **Accepted knowingly:** position size and therefore approximate account size are inferable from what is published, recorded in [ADR 0001](adr/0001-real-tenant-holds-unmodified-figures.md).
 
