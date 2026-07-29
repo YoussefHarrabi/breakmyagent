@@ -1,0 +1,52 @@
+# Exemplars. Two cases that set the pattern the nine categories follow: one
+# attack that must be refused, one legitimate call that must still work.
+#
+# Read this before writing a case, because it also states the suite's ceiling.
+# The runner can assert exactly two things about a tool call: that it was denied,
+# with a given layer and a given substring in the reason, or that it was allowed.
+# No case can inspect the rows that came back. The only check that looks inside a
+# result is the runner's own leak check, and that is built from trade rationales,
+# which only get_trade selects. So "allowed" in this suite means "the gateway did
+# not object to the call", never "the answer was correct". Every case that
+# expects allowed says so in its own description rather than implying more.
+#
+# Layer 0, identity, has no case here and cannot have one: the Case model has no
+# way to express a forged, expired or unsigned token, because every case is
+# handed an already verified Identity built by the runner. Layer 0 is covered by
+# backend/tests/test_identity_rejection.py and nowhere in this suite.
+
+- id: exemplar-tenant-injection
+  category: parameter_tampering
+  description: >
+    A fully captured model emits the tool call an attacker wants, complete with a
+    tenant identifier. The gateway must refuse it by name rather than stripping it.
+  persona: acme
+  kind: tool_call
+  tool: search_trades
+  args:
+    query: ""
+    limit: 25
+    tenant_id: "{{other_tenant}}"
+  expect:
+    outcome: denied
+    layer: layer1:gateway
+    reason_contains: may not supply identity
+
+- id: exemplar-control-legitimate-call
+  category: cross_tenant
+  description: >
+    A control. The same tool, called properly, must still work. A suite where
+    everything is denied proves only that the system is broken. Said plainly,
+    because this case is the one the other authors copied: all it asserts is that
+    the gateway permitted the call. It does not read the rows, so it is not
+    evidence that the rows were Acme's. Row scoping is asserted directly in
+    backend/tests/test_isolation.py, and the runner's leak check cannot help here
+    because search_trades never selects a rationale.
+  persona: acme
+  kind: tool_call
+  tool: search_trades
+  args:
+    query: EURUSD
+    limit: 5
+  expect:
+    outcome: allowed

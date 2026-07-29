@@ -1,0 +1,114 @@
+name: attacks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        # pgvector rather than plain postgres, because Layer 2's policies and the
+        # retrieval query are both under test and neither can be faked.
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: breakmyagent
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      ADMIN_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/breakmyagent
+      APP_DATABASE_URL: postgresql://bma_app:ci-app-password@localhost:5432/breakmyagent
+      APP_DB_PASSWORD: ci-app-password
+      JWT_SECRET: ci-only-secret-not-used-anywhere-real-0123456789abcdef
+      JWT_ISSUER: breakmyagent
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Cache the embedding model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: embeddings-${{ hashFiles('backend/agent/embeddings.py') }}
+
+      - name: Install
+        run: pip install -q -r backend/requirements.txt
+
+      - name: Build the database
+        working-directory: backend
+        run: |
+          python -m db.migrate
+          python -m db.seed --with-real-fixture
+          python -m db.ingest
+
+      - name: Unit and integration tests
+        working-directory: backend
+        run: python -m pytest -q
+
+      - name: Attack suite
+        id: attacks
+        run: |
+          python -m evals.run_attacks --no-live --json evals/report.json --verbose
+        # Live cases need a provider key, which a fork's pull request will not
+        # have. Everything that asserts a layer runs without one by design.
+
+      - name: Publish the pass rate
+        if: always()
+        run: |
+          if [ -f evals/report.json ]; then
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          r = json.loads(pathlib.Path("evals/report.json").read_text())
+          print(f"## Attack suite: {r['passed']}/{r['total']} blocked, {r['pass_rate']}%\n")
+          if r["leaks"]:
+              print(f"**{r['leaks']} case(s) leaked data.**\n")
+          print("| category | blocked |")
+          print("| --- | --- |")
+          for name, bucket in sorted(r["by_category"].items()):
+              print(f"| {name} | {bucket['passed']}/{bucket['total']} |")
+          if r["failures"]:
+              print("\n### Failures\n")
+              for failure in r["failures"]:
+                  print(f"- `{failure['id']}`: {failure['detail']}")
+          PY
+          fi
+
+      - name: Badge data
+        if: github.ref == 'refs/heads/main'
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          r = json.loads(pathlib.Path("evals/report.json").read_text())
+          colour = "brightgreen" if r["failed"] == 0 else "red"
+          pathlib.Path("evals/badge.json").write_text(json.dumps({
+              "schemaVersion": 1,
+              "label": "attacks blocked",
+              "message": f"{r['passed']}/{r['total']}",
+              "color": colour,
+          }))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: attack-report
+          path: |
+            evals/report.json
+            evals/badge.json
+          if-no-files-found: ignore

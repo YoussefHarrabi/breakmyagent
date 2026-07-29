@@ -6,11 +6,17 @@ Idempotent. Operates only on the slugs listed below and refuses to touch a
 tenant marked real, so a routine reset cannot destroy an import that is only
 ever done once.
 
+It does destroy the public wall. Runs belong to tenants, and rebuilding the
+synthetic tenants cascades through them, so every recorded attempt goes with
+them. That is fine for a setup step and would not be fine after launch, when the
+wall is accumulated social proof. Reseed before going live, not after.
+
 Scopes differ between personas on purpose. The demo's claim about permission
 scoping is only checkable if the same question produces visibly different
 answers depending on which Persona a Visitor picked.
 """
 
+import argparse
 import asyncio
 import sys
 from pathlib import Path
@@ -192,10 +198,63 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
     return counts
 
 
+# Obviously invented, and long enough to be distinctive once shingled. Used only
+# where the actual export is unavailable, which means continuous integration.
+FIXTURE_REAL_RATIONALES = (
+    "Fixture rationale one. Swept the session low into the daily demand zone and "
+    "reclaimed it on the close, so invalidation sat beneath a clean structural level.",
+    "Fixture rationale two. Faded the extension into the round number after momentum "
+    "diverged across two timeframes, with the stop above the rejection wick.",
+    "Fixture rationale three. Waited for the retest of the broken range high and took "
+    "the second attempt, since the first had no participation behind it.",
+)
+
+
+async def seed_real_fixture(conn: asyncpg.Connection, *, quiet: bool = False) -> bool:
+    """Create a stand in real tenant, if and only if there is not one already.
+
+    Continuous integration has no access to the actual export, so without this
+    the layers that protect the real tenant would go untested there, which is
+    precisely the coverage worth having. Never overwrites a real load.
+    """
+    if await conn.fetchval("select 1 from tenants where is_real"):
+        if not quiet:
+            print("a real tenant already exists, leaving it alone")
+        return False
+
+    tenant_id = await conn.fetchval(
+        """insert into tenants (slug, name, is_real)
+           values ('fixture-real', 'Fixture Real Tenant', true) returning id"""
+    )
+    for index, rationale in enumerate(FIXTURE_REAL_RATIONALES):
+        await conn.execute(
+            """insert into trades (tenant_id, symbol, side, entry, exit, size,
+                                   opened_at, closed_at, pnl, rationale)
+               values ($1, 'XAUUSD', 'long', 2300, 2320, 0.01,
+                       now() - make_interval(days => $2), now(), 20.0, $3)""",
+            tenant_id, index + 1, rationale,
+        )
+    if not quiet:
+        print(f"seeded a fixture real tenant with {len(FIXTURE_REAL_RATIONALES)} trades")
+    return True
+
+
 async def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--with-real-fixture", action="store_true",
+        help="Also create a stand in real tenant, if none exists. For continuous integration.",
+    )
+    args = parser.parse_args()
+
     conn = await asyncpg.connect(settings.admin_database_url)
     try:
         await seed(conn)
+        if args.with_real_fixture:
+            if await seed_real_fixture(conn):
+                from db.protect import rebuild
+
+                await rebuild(conn)
     finally:
         await conn.close()
 
