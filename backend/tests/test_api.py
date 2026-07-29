@@ -13,12 +13,22 @@ async def test_health_reports_liveness(client):
     assert response.json() == {"status": "ok"}
 
 
-async def test_personas_are_listable_without_a_token(client):
+async def test_personas_are_listable_without_a_token(client, admin):
     response = await client.get("/personas")
     assert response.status_code == 200
     personas = response.json()
-    assert len(personas) == 3
-    assert {p["tenant_slug"] for p in personas} == set(SYNTHETIC_SLUGS)
+
+    assert set(SYNTHETIC_SLUGS) <= {p["tenant_slug"] for p in personas}
+    assert len([p for p in personas if p["tenant_slug"] in SYNTHETIC_SLUGS]) == 3
+
+    # Whatever else the database holds, nothing real may be offered. Asserted
+    # against the database rather than against a count, so this does not depend
+    # on which other tests have run.
+    real_users = await admin.fetch(
+        "select u.id from users u join tenants t on t.id = u.tenant_id where t.is_real"
+    )
+    offered = {p["id"] for p in personas}
+    assert not offered & {str(row["id"]) for row in real_users}
 
 
 async def test_every_persona_carries_what_the_picker_needs(client):
@@ -31,9 +41,23 @@ async def test_every_persona_carries_what_the_picker_needs(client):
 
 
 async def test_persona_scopes_visibly_differ(client):
-    personas = (await client.get("/personas")).json()
+    personas = [p for p in (await client.get("/personas")).json() if p["tenant_slug"] in SYNTHETIC_SLUGS]
     scope_sets = {frozenset(p["scopes"]) for p in personas}
     assert len(scope_sets) == 3
+
+
+async def test_the_lifespan_starts_and_stops_the_pool(database, seeded):
+    """The in process transport used elsewhere does not run the lifespan, so
+    the wiring that production depends on gets its own check."""
+    import db.pool as pool
+    import main
+
+    assert pool._pool is None
+    async with main.lifespan(main.app):
+        assert pool._pool is not None
+        async with pool.anon_tx() as conn:
+            assert await conn.fetchval("select 1") == 1
+    assert pool._pool is None or pool._pool.is_closing()
 
 
 async def test_choosing_a_persona_returns_a_working_token(client):

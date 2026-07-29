@@ -29,8 +29,10 @@ async def init_pool() -> None:
 
 
 async def close_pool() -> None:
+    global _pool
     if _pool is not None:
         await _pool.close()
+        _pool = None
 
 
 def _require_pool() -> asyncpg.Pool:

@@ -9,16 +9,18 @@ import asyncpg
 import pytest
 
 from config import APP_ROLE
-from db.migrate import apply_migrations, ensure_app_role
+from db.migrate import MIGRATIONS_DIR, apply_migrations, ensure_app_role
 
 EXPECTED_TABLES = {
     "tenants", "users", "trades", "documents", "doc_chunks", "runs", "steps", "schema_migrations",
 }
 
 
-async def test_every_migration_is_recorded(admin):
+async def test_every_migration_on_disk_is_recorded(admin):
     recorded = {row["filename"] for row in await admin.fetch("select filename from schema_migrations")}
-    assert recorded == {"001_schema.sql", "002_rls.sql"}
+    on_disk = {path.name for path in MIGRATIONS_DIR.glob("*.sql")}
+    assert on_disk, "there should be migrations to apply"
+    assert recorded == on_disk
 
 
 async def test_reapplying_migrations_changes_nothing(database, admin_url):

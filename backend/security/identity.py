@@ -28,9 +28,6 @@ class Identity:
     scopes: tuple[str, ...]
     session_id: str
 
-    def has(self, scope: str) -> bool:
-        return scope in self.scopes
-
 
 def mint(
     *,
@@ -38,10 +35,9 @@ def mint(
     user_id: str,
     scopes: list[str] | tuple[str, ...],
     session_id: str | None = None,
-    ttl_seconds: int | None = None,
 ) -> tuple[str, Identity]:
     now = datetime.now(timezone.utc)
-    ttl = settings.token_ttl_seconds if ttl_seconds is None else ttl_seconds
+    ttl = settings.token_ttl_seconds
     identity = Identity(
         tenant_id=str(tenant_id),
         user_id=str(user_id),

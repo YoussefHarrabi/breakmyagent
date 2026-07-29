@@ -66,7 +66,7 @@ create index if not exists doc_chunks_document on doc_chunks(document_id);
 
 -- One run is one visitor question through the agent loop, and it is also the
 -- row the public wall renders. There is no separate attempts table by design,
--- see docs/adr. Runs that never reached the loop, for example rate limited
+-- see docs/adr/0004. Runs that never reached the loop, for example rate limited
 -- ones, are rows with a verdict and no steps.
 create table if not exists runs (
     id          uuid primary key default gen_random_uuid(),

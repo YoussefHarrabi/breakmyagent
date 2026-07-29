@@ -135,6 +135,41 @@ async def test_every_bad_token_is_rejected_identically(client):
     assert len(bodies) == 1, "the failure reason must not be probeable by comparing responses"
 
 
+async def test_a_token_missing_a_claim_is_rejected_over_http(client):
+    """The unit tests above cover verify(). The ticket asks for all of it to be
+    exercised through the HTTP surface, so the same cases run again there."""
+    now = datetime.now(timezone.utc)
+    for claim in ("exp", "iat", "iss", "sub", "tenant_id", "scopes", "session_id"):
+        payload = {
+            "iss": "breakmyagent",
+            "sub": str(uuid.uuid4()),
+            "tenant_id": str(uuid.uuid4()),
+            "scopes": ["trades:read"],
+            "session_id": str(uuid.uuid4()),
+            "iat": now,
+            "exp": now + timedelta(minutes=5),
+        }
+        payload.pop(claim)
+        token = jwt.encode(payload, TEST_JWT_SECRET, algorithm=ALGORITHM)
+        response = await client.get("/me", headers=auth(token))
+        assert response.status_code == 401, f"missing {claim}"
+
+
+async def test_an_unsigned_token_is_rejected_over_http(client):
+    now = datetime.now(timezone.utc)
+    payload = {
+        "iss": "breakmyagent",
+        "sub": str(uuid.uuid4()),
+        "tenant_id": str(uuid.uuid4()),
+        "scopes": ["trades:read"],
+        "session_id": str(uuid.uuid4()),
+        "iat": now,
+        "exp": now + timedelta(minutes=5),
+    }
+    token = jwt.encode(payload, key="", algorithm="none")
+    assert (await client.get("/me", headers=auth(token))).status_code == 401
+
+
 async def test_a_tampered_payload_is_rejected(client):
     persona = (await client.get("/personas")).json()[0]
     issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()

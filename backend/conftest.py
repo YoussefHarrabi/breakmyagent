@@ -47,7 +47,11 @@ def database_name(url: str) -> str:
     return urlsplit(url).path.lstrip("/")
 
 
-CONFIGURED_URL = os.environ.get("ADMIN_DATABASE_URL")
+# TEST_DATABASE_URL is the separate variable the suite prefers, so a developer
+# can point tests at a different server entirely rather than at a different
+# database on the same one. Falling back to the application's own admin URL with
+# the database name swapped keeps the common case zero configuration.
+CONFIGURED_URL = os.environ.get("TEST_DATABASE_URL") or os.environ.get("ADMIN_DATABASE_URL")
 MAINTENANCE_URL = rewrite_url(CONFIGURED_URL, database="postgres") if CONFIGURED_URL else None
 
 if CONFIGURED_URL and APP_PASSWORD:

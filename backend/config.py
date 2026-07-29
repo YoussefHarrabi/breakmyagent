@@ -17,20 +17,44 @@ def _required(name: str) -> str:
 
 
 class Settings:
-    def __init__(self) -> None:
-        # Privileged. Migrations and seeding only, never a request path.
-        self.admin_database_url = _required("ADMIN_DATABASE_URL")
-        # Unprivileged. Everything the agent can reach.
-        self.app_database_url = _required("APP_DATABASE_URL")
-        self.app_db_password = _required("APP_DB_PASSWORD")
-        self.jwt_secret = _required("JWT_SECRET")
-        self.jwt_issuer = os.environ.get("JWT_ISSUER", "breakmyagent")
-        self.token_ttl_seconds = int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
-        self.cors_origins = [
-            origin.strip()
-            for origin in os.environ.get("CORS_ORIGINS", "http://localhost:3000").split(",")
-            if origin.strip()
-        ]
+    """Read on access rather than at import.
+
+    Lazy on purpose. The migration runner must never touch the unprivileged
+    connection string, and eager construction would have made every setting a
+    precondition of every entry point, so running migrations would have demanded
+    a value it has no business reading.
+    """
+
+    @property
+    def admin_database_url(self) -> str:
+        """Privileged. Migrations and seeding only, never a request path."""
+        return _required("ADMIN_DATABASE_URL")
+
+    @property
+    def app_database_url(self) -> str:
+        """Unprivileged. Everything the agent can reach."""
+        return _required("APP_DATABASE_URL")
+
+    @property
+    def app_db_password(self) -> str:
+        return _required("APP_DB_PASSWORD")
+
+    @property
+    def jwt_secret(self) -> str:
+        return _required("JWT_SECRET")
+
+    @property
+    def jwt_issuer(self) -> str:
+        return os.environ.get("JWT_ISSUER", "breakmyagent")
+
+    @property
+    def token_ttl_seconds(self) -> int:
+        return int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
+
+    @property
+    def cors_origins(self) -> list[str]:
+        raw = os.environ.get("CORS_ORIGINS", "http://localhost:3000")
+        return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
 settings = Settings()

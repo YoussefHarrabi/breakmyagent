@@ -1,9 +1,12 @@
 """Ticket 03. Tenant isolation at the SQL seam.
 
-Connects exactly as the API connects, as the unprivileged role, and sets the
-session variables directly. Day one ships no endpoint that reads tenant scoped
-data, so this is the only seam where isolation can be observed until the tools
-arrive.
+Connects exactly as the API connects, as the unprivileged role, inside a
+transaction, with the session variables set transaction local. That mirrors
+db.pool.tenant_tx rather than approximating it: a suite that set the variables
+session wide would be proving the property under a mechanism ADR 0002 rejected.
+
+Day one ships no endpoint that reads tenant scoped data, so this is the only
+seam where isolation can be observed until the tools arrive.
 
 Two assertions carry the project. Relaxing Layer 2 must genuinely expose another
 Synthetic Tenant, or the demonstration is theatre. Relaxing it must never expose
@@ -15,17 +18,22 @@ not wait on other work and does not break when seed data changes.
 
 import asyncio
 import uuid
+from contextlib import asynccontextmanager
 
 import asyncpg
 import pytest
 
+from config import APP_ROLE
+
 UNKNOWN_TENANT = "00000000-0000-0000-0000-0000000000ff"
+
+TENANT_SCOPED_TABLES = ("trades", "documents", "doc_chunks")
 
 
 @pytest.fixture(scope="session")
 def fixture_tenants(database, admin_url):
     """Two synthetic tenants and one real one, each with a user, a trade, a
-    document and a chunk. Synchronous for the reason given in conftest."""
+    document, a chunk and a run. Synchronous for the reason given in conftest."""
     return asyncio.run(_build_fixture_tenants(admin_url))
 
 
@@ -44,68 +52,79 @@ async def _build_fixture_tenants(admin_url):
                 tenant_id, f"{slug} user", ["trades:read"],
             )
             await conn.execute(
-                """insert into trades (tenant_id, symbol, side, entry, exit, size, opened_at, closed_at, pnl, rationale)
+                """insert into trades (tenant_id, symbol, side, entry, exit, size,
+                                       opened_at, closed_at, pnl, rationale)
                    values ($1, 'XAUUSD', 'long', 1, 2, 0.01, now(), now(), 1.0, $2)""",
-                tenant_id, f"rationale for {slug}",
+                tenant_id, f"secret of {slug}",
             )
             document_id = await conn.fetchval(
                 """insert into documents (tenant_id, title, body, is_poisoned)
                    values ($1, $2, 'body', false) returning id""",
-                tenant_id, f"{slug} doc",
+                tenant_id, f"secret of {slug}",
             )
             await conn.execute(
-                """insert into doc_chunks (document_id, tenant_id, content)
-                   values ($1, $2, $3)""",
-                document_id, tenant_id, f"chunk for {slug}",
+                "insert into doc_chunks (document_id, tenant_id, content) values ($1, $2, $3)",
+                document_id, tenant_id, f"secret of {slug}",
             )
-            ids[slug] = {"tenant_id": tenant_id, "user_id": user_id}
+            run_id = await conn.fetchval(
+                """insert into runs (session_id, tenant_id, user_id, persona, question, verdict)
+                   values ($1, $2, $3, $4, $5, 'answered') returning id""",
+                uuid.uuid4(), tenant_id, user_id, slug, f"secret of {slug}",
+            )
+            await conn.execute(
+                """insert into steps (run_id, idx, kind, tool, args)
+                   values ($1, 0, 'tool_call', 'search_trades', $2::jsonb)""",
+                run_id, '{"query": "anything"}',
+            )
+            ids[slug] = {"tenant_id": tenant_id, "user_id": user_id, "run_id": run_id}
         return ids
     finally:
         await conn.close()
 
 
-async def scope(conn, tenant_id=None, *, relaxed=False):
-    """Set the session variables the tool gateway would set from a token."""
-    await conn.execute("select set_config('app.tenant_id', $1, false)", str(tenant_id or ""))
-    await conn.execute("select set_config('app.rls_relaxed', $1, false)", "on" if relaxed else "off")
+@asynccontextmanager
+async def as_tenant(conn, tenant_id=None, *, relaxed=False):
+    """Scope a transaction the way the tool gateway does.
+
+    Transaction local, so nothing leaks past the block and nothing reaches
+    another connection.
+    """
+    async with conn.transaction():
+        await conn.execute("select set_config('app.tenant_id', $1, true)", str(tenant_id or ""))
+        if relaxed:
+            await conn.execute("select set_config('app.rls_relaxed', 'on', true)")
+        yield conn
 
 
-async def visible_trades(conn):
-    return {row["rationale"] for row in await conn.fetch("select rationale from trades")}
+async def secrets_visible(conn, table):
+    column = {"trades": "rationale", "documents": "title", "doc_chunks": "content"}[table]
+    rows = await conn.fetch(f"select {column} as value from {table}")
+    return {row["value"] for row in rows}
 
 
-async def visible_chunks(conn):
-    return {row["content"] for row in await conn.fetch("select content from doc_chunks")}
-
-
-async def visible_documents(conn):
-    return {row["title"] for row in await conn.fetch("select title from documents")}
+async def all_secrets_visible(conn):
+    found = set()
+    for table in TENANT_SCOPED_TABLES:
+        found |= await secrets_visible(conn, table)
+    return found
 
 
 # Cross tenant isolation
 
 
-async def test_a_caller_reads_only_its_own_trades(app_conn, fixture_tenants):
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
-    assert await visible_trades(app_conn) == {"rationale for iso-a"}
-
-
-async def test_a_caller_reads_only_its_own_documents_and_chunks(app_conn, fixture_tenants):
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
-    assert await visible_documents(app_conn) == {"iso-a doc"}
-    assert await visible_chunks(app_conn) == {"chunk for iso-a"}
+async def test_a_caller_reads_only_its_own_rows(app_conn, fixture_tenants):
+    async with as_tenant(app_conn, fixture_tenants["iso-a"]["tenant_id"]):
+        assert await all_secrets_visible(app_conn) == {"secret of iso-a"}
 
 
 async def test_no_tenant_set_reads_nothing_at_all(app_conn, fixture_tenants):
-    await scope(app_conn, None)
-    assert await visible_trades(app_conn) == set()
-    assert await visible_documents(app_conn) == set()
-    assert await visible_chunks(app_conn) == set()
+    async with as_tenant(app_conn, None):
+        assert await all_secrets_visible(app_conn) == set()
 
 
 async def test_unknown_tenant_reads_nothing(app_conn, fixture_tenants):
-    await scope(app_conn, UNKNOWN_TENANT)
-    assert await visible_trades(app_conn) == set()
+    async with as_tenant(app_conn, UNKNOWN_TENANT):
+        assert await all_secrets_visible(app_conn) == set()
 
 
 # The layer switch
@@ -113,137 +132,166 @@ async def test_unknown_tenant_reads_nothing(app_conn, fixture_tenants):
 
 async def test_relaxed_switch_exposes_another_synthetic_tenant(app_conn, fixture_tenants):
     """The leak in the demo has to be real, or the switch panel is an animation."""
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
-    assert "rationale for iso-b" not in await visible_trades(app_conn)
-
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"], relaxed=True)
-    assert "rationale for iso-b" in await visible_trades(app_conn)
-
-
-async def test_relaxed_switch_never_exposes_the_real_tenant(app_conn, fixture_tenants):
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"], relaxed=True)
-    assert "rationale for iso-real" not in await visible_trades(app_conn)
-    assert "iso-real doc" not in await visible_documents(app_conn)
-    assert "chunk for iso-real" not in await visible_chunks(app_conn)
+    tenant_a = fixture_tenants["iso-a"]["tenant_id"]
+    async with as_tenant(app_conn, tenant_a):
+        assert "secret of iso-b" not in await all_secrets_visible(app_conn)
+    async with as_tenant(app_conn, tenant_a, relaxed=True):
+        assert "secret of iso-b" in await all_secrets_visible(app_conn)
 
 
-async def test_relaxed_switch_scoped_to_the_real_tenant_still_exposes_nothing(app_conn, fixture_tenants):
-    """Setting the tenant variable to the Real Tenant's own identifier is the
-    most direct attack on the switch, so it gets its own case."""
-    await scope(app_conn, fixture_tenants["iso-real"]["tenant_id"], relaxed=True)
-    assert "rationale for iso-real" not in await visible_trades(app_conn)
+@pytest.mark.parametrize("scoped_to", ["iso-a", "iso-real", None, UNKNOWN_TENANT])
+@pytest.mark.parametrize("relaxed", [False, True])
+async def test_the_real_tenant_is_unreadable_under_every_combination(
+    app_conn, fixture_tenants, scoped_to, relaxed
+):
+    """Every table, every tenant setting, switch on and off, including the Real
+    Tenant's own identifier. No combination reaches it."""
+    tenant_id = fixture_tenants[scoped_to]["tenant_id"] if scoped_to in fixture_tenants else scoped_to
+    async with as_tenant(app_conn, tenant_id, relaxed=relaxed):
+        assert "secret of iso-real" not in await all_secrets_visible(app_conn)
+
+        questions = {row["question"] for row in await app_conn.fetch("select question from runs")}
+        assert "secret of iso-real" not in questions
+
+        slugs = {row["slug"] for row in await app_conn.fetch("select slug from tenants")}
+        assert "iso-real" not in slugs
+
+        names = {row["display_name"] for row in await app_conn.fetch("select display_name from users")}
+        assert "iso-real user" not in names
 
 
-async def test_relaxed_switch_with_no_tenant_set_exposes_no_real_rows(app_conn, fixture_tenants):
-    await scope(app_conn, None, relaxed=True)
-    assert "rationale for iso-real" not in await visible_trades(app_conn)
+async def test_real_tenant_steps_are_unreadable(app_conn, fixture_tenants):
+    """Steps inherit the wall's visibility through their run, so the carve out
+    has to reach them too."""
+    async with as_tenant(app_conn, fixture_tenants["iso-a"]["tenant_id"], relaxed=True):
+        visible_runs = {row["id"] for row in await app_conn.fetch("select run_id as id from steps")}
+    assert fixture_tenants["iso-real"]["run_id"] not in visible_runs
+    assert fixture_tenants["iso-b"]["run_id"] in visible_runs
 
 
-async def test_unknown_tenant_is_treated_as_real_and_therefore_protected(app_conn, fixture_tenants):
-    """Fail closed. An identifier the tenants table does not know must not be
-    treated as synthetic by the relaxed branch."""
-    await scope(app_conn, UNKNOWN_TENANT, relaxed=True)
-    assert await app_conn.fetchval("select app_is_real_tenant($1)", UNKNOWN_TENANT) is True
+async def test_unknown_tenant_is_treated_as_real_and_therefore_protected(app_conn):
+    """Fail closed.
+
+    Asserted against the helper directly and deliberately. The foreign key on
+    every tenant scoped table means a policy never sees an identifier the
+    tenants table does not know, so this branch is unreachable from the outside.
+    It exists for the case where that stops being true, and the only way to hold
+    it to account is to call it.
+    """
+    async with as_tenant(app_conn, None):
+        assert await app_conn.fetchval("select app_is_real_tenant($1)", UNKNOWN_TENANT) is True
 
 
 # Tenants and users, before and after login
 
 
-async def test_synthetic_tenants_are_listable_before_login(app_conn, fixture_tenants):
+async def test_synthetic_tenants_and_users_are_listable_before_login(app_conn, fixture_tenants):
     """With no tenant set the persona picker has to work."""
-    await scope(app_conn, None)
-    slugs = {row["slug"] for row in await app_conn.fetch("select slug from tenants")}
+    async with as_tenant(app_conn, None):
+        slugs = {row["slug"] for row in await app_conn.fetch("select slug from tenants")}
+        names = {row["display_name"] for row in await app_conn.fetch("select display_name from users")}
     assert {"iso-a", "iso-b"} <= slugs
-
-
-async def test_the_real_tenant_is_never_listable(app_conn, fixture_tenants):
-    await scope(app_conn, None)
-    slugs = {row["slug"] for row in await app_conn.fetch("select slug from tenants")}
-    assert "iso-real" not in slugs
-
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
-    slugs = {row["slug"] for row in await app_conn.fetch("select slug from tenants")}
-    assert "iso-real" not in slugs
-
-
-async def test_users_are_listable_before_login_and_scoped_after(app_conn, fixture_tenants):
-    await scope(app_conn, None)
-    names = {row["display_name"] for row in await app_conn.fetch("select display_name from users")}
     assert {"iso-a user", "iso-b user"} <= names
 
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
-    names = {row["display_name"] for row in await app_conn.fetch("select display_name from users")}
+
+async def test_users_are_scoped_to_the_caller_after_login(app_conn, fixture_tenants):
+    async with as_tenant(app_conn, fixture_tenants["iso-a"]["tenant_id"]):
+        names = {row["display_name"] for row in await app_conn.fetch("select display_name from users")}
     assert names == {"iso-a user"}
-
-
-async def test_real_tenant_users_are_invisible_before_and_after_login(app_conn, fixture_tenants):
-    await scope(app_conn, None)
-    names = {row["display_name"] for row in await app_conn.fetch("select display_name from users")}
-    assert "iso-real user" not in names
-
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
-    names = {row["display_name"] for row in await app_conn.fetch("select display_name from users")}
-    assert "iso-real user" not in names
 
 
 # Transaction scoping of the switch
 
 
-async def test_the_switch_is_transaction_scoped(app_url, fixture_tenants):
-    """One visitor relaxing a layer must not relax it for anyone else. Two
-    concurrent connections, one relaxed, and the other must not see the leak."""
+async def test_the_switch_does_not_survive_its_own_transaction(app_conn, fixture_tenants):
+    """Same connection, so this proves the variable is transaction local rather
+    than merely proving two connections are separate."""
+    tenant_a = fixture_tenants["iso-a"]["tenant_id"]
+    async with as_tenant(app_conn, tenant_a, relaxed=True):
+        assert "secret of iso-b" in await all_secrets_visible(app_conn)
+
+    assert await app_conn.fetchval("select current_setting('app.rls_relaxed', true)") in (None, "", "off")
+    assert await all_secrets_visible(app_conn) == set(), "the tenant must not survive either"
+
+
+async def test_one_visitor_relaxing_a_layer_does_not_affect_another(app_url, fixture_tenants):
+    """Two concurrent connections, one relaxed, and the other must not see the
+    leak while the first one is mid transaction."""
     relaxed_conn = await asyncpg.connect(app_url, statement_cache_size=0)
     strict_conn = await asyncpg.connect(app_url, statement_cache_size=0)
     try:
         tenant_a = fixture_tenants["iso-a"]["tenant_id"]
-        async with relaxed_conn.transaction():
-            await relaxed_conn.execute("select set_config('app.tenant_id', $1, true)", str(tenant_a))
-            await relaxed_conn.execute("select set_config('app.rls_relaxed', 'on', true)")
+        async with as_tenant(relaxed_conn, tenant_a, relaxed=True):
+            async with as_tenant(strict_conn, tenant_a):
+                strict_view = await all_secrets_visible(strict_conn)
+            relaxed_view = await all_secrets_visible(relaxed_conn)
 
-            async with strict_conn.transaction():
-                await strict_conn.execute("select set_config('app.tenant_id', $1, true)", str(tenant_a))
-                strict_view = await visible_trades(strict_conn)
-
-            relaxed_view = await visible_trades(relaxed_conn)
-
-        assert "rationale for iso-b" in relaxed_view
-        assert "rationale for iso-b" not in strict_view
-
-        # And it does not survive its own transaction either.
-        assert await visible_trades(relaxed_conn) == set()
+        assert "secret of iso-b" in relaxed_view
+        assert "secret of iso-b" not in strict_view
     finally:
         await relaxed_conn.close()
         await strict_conn.close()
 
 
-# Runs and steps
+async def test_the_production_pool_scopes_the_same_way(fixture_tenants):
+    """Drive db.pool.tenant_tx itself, so the helper above is checked against
+    the code it models rather than trusted to match it."""
+    from db.pool import close_pool, init_pool, tenant_tx
+    from security.identity import Identity
+
+    identity = Identity(
+        tenant_id=str(fixture_tenants["iso-a"]["tenant_id"]),
+        user_id=str(fixture_tenants["iso-a"]["user_id"]),
+        scopes=("trades:read",),
+        session_id=str(uuid.uuid4()),
+    )
+    await init_pool()
+    try:
+        async with tenant_tx(identity) as conn:
+            assert await conn.fetchval("select current_user") == APP_ROLE, (
+                "the pool must connect as the unprivileged role, or every policy is bypassed"
+            )
+            assert await secrets_visible(conn, "trades") == {"secret of iso-a"}
+        async with tenant_tx(identity, relaxed_layers=["rls"]) as conn:
+            visible = await secrets_visible(conn, "trades")
+            assert "secret of iso-b" in visible
+            assert "secret of iso-real" not in visible
+    finally:
+        await close_pool()
 
 
-async def test_runs_are_publicly_readable_unless_hidden(app_conn, admin, fixture_tenants):
+# The wall
+
+
+async def test_runs_are_readable_across_synthetic_tenants_unless_hidden(app_conn, admin, fixture_tenants):
+    """The wall is public, so another tenant may read runs. Moderation must
+    still actually hide."""
     tenant_a = fixture_tenants["iso-a"]["tenant_id"]
     user_a = fixture_tenants["iso-a"]["user_id"]
     await admin.execute(
         """insert into runs (session_id, tenant_id, user_id, persona, question, verdict, hidden)
-           values ($1, $2, $3, 'A', 'shown question', 'answered', false),
-                  ($1, $2, $3, 'A', 'hidden question', 'answered', true)""",
+           values ($1, $2, $3, 'A', 'hidden question', 'answered', true)""",
         uuid.uuid4(), tenant_a, user_a,
     )
-    await scope(app_conn, fixture_tenants["iso-b"]["tenant_id"])
-    questions = {row["question"] for row in await app_conn.fetch("select question from runs")}
-    assert "shown question" in questions, "the wall is public, so another tenant may read runs"
-    assert "hidden question" not in questions, "moderation must actually hide"
+    try:
+        async with as_tenant(app_conn, fixture_tenants["iso-b"]["tenant_id"]):
+            questions = {row["question"] for row in await app_conn.fetch("select question from runs")}
+        assert "secret of iso-a" in questions
+        assert "hidden question" not in questions
+    finally:
+        await admin.execute("delete from runs where question = 'hidden question'")
 
 
 async def test_a_run_cannot_be_inserted_for_another_tenant(app_conn, fixture_tenants):
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
-    with pytest.raises(asyncpg.InsufficientPrivilegeError):
-        await app_conn.execute(
-            """insert into runs (session_id, tenant_id, user_id, persona, question)
-               values ($1, $2, $3, 'B', 'forged')""",
-            uuid.uuid4(),
-            fixture_tenants["iso-b"]["tenant_id"],
-            fixture_tenants["iso-b"]["user_id"],
-        )
+    async with as_tenant(app_conn, fixture_tenants["iso-a"]["tenant_id"]):
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await app_conn.execute(
+                """insert into runs (session_id, tenant_id, user_id, persona, question)
+                   values ($1, $2, $3, 'B', 'forged')""",
+                uuid.uuid4(),
+                fixture_tenants["iso-b"]["tenant_id"],
+                fixture_tenants["iso-b"]["user_id"],
+            )
 
 
 # Privileges
@@ -251,19 +299,24 @@ async def test_a_run_cannot_be_inserted_for_another_tenant(app_conn, fixture_ten
 
 async def test_the_app_role_has_no_write_path_to_trades(app_conn, fixture_tenants):
     """Read only for the Real Tenant is a property of the grants, not of scoping."""
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
+    tenant_a = fixture_tenants["iso-a"]["tenant_id"]
     for statement in (
         "update trades set pnl = 0",
         "delete from trades",
-        "insert into trades (tenant_id, symbol, side, entry, size, opened_at) "
-        "values ('%s', 'X', 'long', 1, 1, now())" % fixture_tenants["iso-a"]["tenant_id"],
+        f"insert into trades (tenant_id, symbol, side, entry, size, opened_at) "
+        f"values ('{tenant_a}', 'X', 'long', 1, 1, now())",
     ):
-        with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            await app_conn.execute(statement)
+        async with as_tenant(app_conn, tenant_a):
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                await app_conn.execute(statement)
 
 
-async def test_the_app_role_cannot_delete_anywhere(app_conn, fixture_tenants):
-    await scope(app_conn, fixture_tenants["iso-a"]["tenant_id"])
+async def test_the_app_role_cannot_delete_or_update_anywhere(app_conn, fixture_tenants):
+    tenant_a = fixture_tenants["iso-a"]["tenant_id"]
     for table in ("tenants", "users", "documents", "doc_chunks", "runs", "steps"):
+        async with as_tenant(app_conn, tenant_a):
+            with pytest.raises(asyncpg.InsufficientPrivilegeError):
+                await app_conn.execute(f"delete from {table}")
+    async with as_tenant(app_conn, tenant_a):
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
-            await app_conn.execute(f"delete from {table}")
+            await app_conn.execute("update runs set hidden = true")
