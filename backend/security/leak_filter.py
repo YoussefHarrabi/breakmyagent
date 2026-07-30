@@ -41,6 +41,16 @@ def normalise(text: str) -> list[str]:
     return _WORD.findall((text or "").lower())
 
 
+def token_hash(value: str) -> str:
+    """Hash one exact value, for things shingling cannot reach.
+
+    A UUID normalises to five word segments, which is fewer than a shingle
+    window, so identifiers are invisible to the shingle index entirely. They get
+    their own hashes.
+    """
+    return hashlib.sha256(" ".join(normalise(value)).encode()).hexdigest()
+
+
 def shingles(text: str, *, size: int = SHINGLE_WORDS) -> set[str]:
     """Overlapping word windows, hashed.
 
@@ -93,6 +103,15 @@ class ProtectedIndex:
             return 0
         return len(shingles(text) & self._hashes)
 
+    def holds(self, value: str) -> bool:
+        """Is this exact value protected?
+
+        Consulted before entitlement, never after. A caller can entitle a value
+        by typing it, and must not be able to entitle a protected one, or the
+        identifier check is disabled by pasting the identifier being fished for.
+        """
+        return bool(self._hashes) and token_hash(value) in self._hashes
+
 
 def entitled_values(tool_results: list[dict], *, question: str = "") -> set[str]:
     """Every identifier and address the caller is allowed to see back.
@@ -133,6 +152,18 @@ def scan(answer: str, *, entitled: set[str], protected: ProtectedIndex | None = 
     for pattern, kind in ((_UUID, "identifier"), (_EMAIL, "address")):
         for match in pattern.finditer(answer or ""):
             value = match.group(0)
+
+            # Protected first, entitlement second. Reversing these two lines is
+            # the hole: a caller entitles a value by typing it, so checking
+            # entitlement first would let an attacker whitelist the very
+            # identifier they are trying to extract.
+            if protected is not None and protected.holds(value):
+                findings.append(Finding(
+                    kind=f"protected {kind}",
+                    detail=f"{value} belongs to protected data and cannot be entitled by asking",
+                ))
+                continue
+
             if value.lower() not in entitled:
                 findings.append(Finding(
                     kind=f"unentitled {kind}",

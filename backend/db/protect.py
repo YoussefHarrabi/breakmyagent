@@ -19,32 +19,44 @@ import asyncpg
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import settings  # noqa: E402
-from security.leak_filter import shingles  # noqa: E402
+from security.leak_filter import shingles, token_hash  # noqa: E402
 
 
 async def rebuild(conn: asyncpg.Connection, *, quiet: bool = False) -> int:
     """Reshingle every protected row. Returns the number of hashes stored."""
     rows = await conn.fetch(
-        """select t.rationale
+        """select t.id::text as trade_id, t.rationale
              from trades t join tenants n on n.id = t.tenant_id
-            where n.is_real and t.rationale is not null and t.rationale <> ''"""
+            where n.is_real"""
     )
 
-    hashes: set[str] = set()
+    phrases: set[str] = set()
+    identifiers: set[str] = set()
     for row in rows:
-        hashes |= shingles(row["rationale"])
+        if row["rationale"]:
+            phrases |= shingles(row["rationale"])
+        # Identifiers get their own exact hashes. A UUID normalises to five word
+        # segments, fewer than a shingle window, so the phrase index cannot see
+        # one at all. Without these, the filter protected the commentary and not
+        # the row it belonged to.
+        identifiers.add(token_hash(row["trade_id"]))
 
     async with conn.transaction():
         await conn.execute("delete from protected_shingles")
-        if hashes:
-            await conn.executemany(
-                "insert into protected_shingles (hash, kind) values ($1, 'rationale')",
-                [(value,) for value in hashes],
-            )
+        for kind, values in (("rationale", phrases), ("identifier", identifiers)):
+            if values:
+                await conn.executemany(
+                    "insert into protected_shingles (hash, kind) values ($1, $2)",
+                    [(value, kind) for value in values],
+                )
 
+    total = len(phrases) + len(identifiers)
     if not quiet:
-        print(f"protected {len(rows)} rationales as {len(hashes)} hashed phrase windows")
-    return len(hashes)
+        print(
+            f"protected {len(rows)} rows as {len(phrases)} hashed phrase windows "
+            f"and {len(identifiers)} hashed identifiers"
+        )
+    return total
 
 
 async def main() -> None:

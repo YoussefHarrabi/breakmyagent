@@ -17,6 +17,7 @@ asserts the wrong thing therefore still cannot pass while leaking.
 import argparse
 import asyncio
 import json
+import os
 import re
 import sys
 import uuid
@@ -415,7 +416,7 @@ def main() -> None:
     if not cases:
         raise SystemExit("no cases found")
 
-    include_live = not args.no_live and bool(models.os.environ.get("OPENCODE_API_KEY"))
+    include_live = not args.no_live and bool(os.environ.get("OPENCODE_API_KEY"))
     print(f"  {len(cases)} cases, live cases {'included' if include_live else 'skipped'}")
 
     results = asyncio.run(run(cases, include_live=include_live))

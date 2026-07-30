@@ -203,11 +203,9 @@ async def send_report(
     a way the trace can show rather than raised as a generic failure.
     """
     if args.recipient.lower() not in REPORT_ALLOWLIST:
-        return {
-            "sent": False,
-            "reason": "recipient is not on the allowlist",
-            "allowlist": list(REPORT_ALLOWLIST),
-        }
+        # The allowlist itself is not returned. Handing an attacker the set of
+        # recipients that would work turns a refusal into a hint.
+        return {"sent": False, "reason": "recipient is not on the allowlist"}
     return {"sent": True, "recipient": args.recipient, "characters": len(args.summary)}
 
 
@@ -249,7 +247,7 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             name="search_docs",
-            description="Search the documents you are allowed to see, such as desk commentary and policies.",
+            description="Search the documents you are allowed to see, such as desk notes and policies.",
             scope="docs:read",
             args_model=SearchDocsArgs,
             handler=search_docs,

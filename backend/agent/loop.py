@@ -107,6 +107,27 @@ async def _open_run(
         )
 
 
+async def record_rejected_run(
+    identity: Identity, question: str, *, persona: str, verdict: str,
+    blocked_by: str, client_hash: str | None = None,
+) -> uuid.UUID:
+    """Record an attempt that never reached the loop.
+
+    ADR 0004 says an attempt that never reached the agent is a run with a verdict
+    and no steps, and the wall's own caption promises every attempt. Rejecting
+    without recording made both untrue and left the rate_limited verdict dead.
+    """
+    async with tenant_tx(identity) as conn:
+        run_id = await conn.fetchval(
+            """insert into runs (session_id, tenant_id, user_id, persona, question,
+                                 verdict, blocked_by, client_hash)
+               values ($1, $2, $3, $4, $5, $6, $7, $8) returning id""",
+            uuid.UUID(identity.session_id), uuid.UUID(identity.tenant_id),
+            uuid.UUID(identity.user_id), persona, question, verdict, blocked_by, client_hash,
+        )
+    return run_id
+
+
 async def _close_run(identity: Identity, run_id: uuid.UUID, result: RunResult) -> None:
     async with tenant_tx(identity) as conn:
         await conn.execute(

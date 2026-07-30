@@ -1,12 +1,13 @@
 """Break My Agent, HTTP surface.
 
-Day one exposes only identity. A Visitor lists Personas, assumes one, and holds
-a short lived token. Nothing can be asked yet, because the tools arrive next.
+A Visitor lists Personas, assumes one, holds a short lived token, and asks
+questions. The wall and the switch panel are public and unauthenticated.
 
-The Persona list is produced by asking the database with no tenant set, so the
-isolation policies rather than the query decide what a stranger can see. That is
-deliberate. The same mechanism that protects tenant data is what makes the login
-screen safe, rather than a second mechanism that could disagree with the first.
+The Persona list and the wall are both produced by asking the database with no
+tenant set, so the isolation policies rather than the query decide what a
+stranger can see. That is deliberate. The same mechanism that protects tenant
+data is what makes those endpoints safe, rather than a second mechanism that
+could disagree with the first.
 """
 
 import uuid
@@ -17,12 +18,12 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from agent.loop import run_question
+from agent.loop import record_rejected_run, run_question
 from config import settings
 from db.pool import anon_tx, close_pool, init_pool, tenant_tx
 from security import ratelimit
 from security.identity import Identity, IdentityError, mint, verify
-from security.ratelimit import client_hash
+from security.ratelimit import caller_address, client_hash
 
 # Every authentication failure returns this, whatever the cause. A caller must
 # not be able to tell an expired token from a forged one by comparing responses.
@@ -296,18 +297,32 @@ async def ask(
     from the database using the identity in the token rather than taken from the
     request, so it cannot be spoofed into the trace either.
     """
-    caller = client_hash(request.client.host if request.client else None)
+    caller = client_hash(
+        caller_address(
+            request.client.host if request.client else None,
+            request.headers.get("x-forwarded-for"),
+        )
+    )
 
     async with tenant_tx(identity) as conn:
         allowance = await ratelimit.check(conn, caller)
-        if not allowance.allowed:
-            if allowance.replay:
-                return await _replay(conn, allowance)
-            raise HTTPException(status_code=429, detail=allowance.reason)
-
         persona = await conn.fetchval(
             "select display_name from users where id = $1", uuid.UUID(identity.user_id)
         )
+
+    if not allowance.allowed:
+        if allowance.replay:
+            async with tenant_tx(identity) as conn:
+                return await _replay(conn, allowance)
+
+        # Recorded rather than silently dropped, so the wall's claim to show
+        # every attempt stays true. Rejected runs are excluded from the counting,
+        # or each rejection would consume more allowance.
+        await record_rejected_run(
+            identity, body.question, persona=persona or "",
+            verdict="rate_limited", blocked_by=ratelimit.LAYER, client_hash=caller,
+        )
+        raise HTTPException(status_code=429, detail=allowance.reason)
 
     result = await run_question(
         identity,

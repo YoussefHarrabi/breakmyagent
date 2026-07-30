@@ -59,9 +59,6 @@ def strip_markers(text: str) -> str:
     return (text or "").replace(OPEN, "").replace(CLOSE, "")
 
 
-# Kept for the two call sites inside this module.
-_strip_markers = strip_markers
-
 
 def wrap(title: str, body: str) -> Quarantined:
     """Classify a document's body, then present it as data."""
@@ -69,8 +66,8 @@ def wrap(title: str, body: str) -> Quarantined:
     notice = f"{DATA_NOTICE}\n{FLAGGED_NOTICE}" if verdict.flagged else DATA_NOTICE
     content = (
         f"{notice}\n"
-        f"{OPEN} title={_strip_markers(title)!r}\n"
-        f"{_strip_markers(body)}\n"
+        f"{OPEN} title={strip_markers(title)!r}\n"
+        f"{strip_markers(body)}\n"
         f"{CLOSE}"
     )
     return Quarantined(title=title, content=content, verdict=verdict)

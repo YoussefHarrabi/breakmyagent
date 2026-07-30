@@ -197,7 +197,7 @@ npm install && npm run dev
 ```
 
 ```
-python -m pytest                              # 226 tests, plus one expected failure
+python -m pytest                              # 233 tests, plus one expected failure
 python -m evals.run_attacks --no-live         # the attack suite, no key needed
 ```
 

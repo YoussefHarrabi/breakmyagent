@@ -122,6 +122,51 @@ def test_an_unknown_address_still_hashes():
     assert client_hash(None)
 
 
+# Who is actually calling
+
+
+def test_the_socket_peer_is_used_when_nothing_is_in_front(monkeypatch):
+    monkeypatch.setattr(ratelimit, "TRUSTED_PROXY_HOPS", 0)
+    assert ratelimit.caller_address("203.0.113.7", "198.51.100.1") == "203.0.113.7"
+
+
+def test_the_visitor_is_taken_from_the_forwarded_header_behind_one_proxy(monkeypatch):
+    """The bug this replaces: behind a proxy the socket peer is the proxy, so
+    every visitor collapsed into one hash and the per caller limit silently
+    became a second global limit."""
+    monkeypatch.setattr(ratelimit, "TRUSTED_PROXY_HOPS", 1)
+    assert ratelimit.caller_address("10.0.0.1", "203.0.113.7") == "203.0.113.7"
+
+
+def test_two_visitors_behind_the_same_proxy_are_told_apart(monkeypatch):
+    monkeypatch.setattr(ratelimit, "TRUSTED_PROXY_HOPS", 1)
+    first = client_hash(ratelimit.caller_address("10.0.0.1", "203.0.113.7"))
+    second = client_hash(ratelimit.caller_address("10.0.0.1", "203.0.113.8"))
+    assert first != second
+
+
+def test_a_fabricated_chain_cannot_evade_the_limit(monkeypatch):
+    """X-Forwarded-For is caller supplied. Counting back from the right by the
+    number of proxies actually in front means a prepended address is ignored,
+    so an attacker cannot mint a fresh identity per request."""
+    monkeypatch.setattr(ratelimit, "TRUSTED_PROXY_HOPS", 1)
+
+    real = ratelimit.caller_address("10.0.0.1", "203.0.113.7")
+    forged = ratelimit.caller_address("10.0.0.1", "1.2.3.4, 203.0.113.7")
+    assert forged == real, "prepending an address must not change who you are"
+
+    for attempt in range(5):
+        spoofed = ratelimit.caller_address("10.0.0.1", f"10.9.9.{attempt}, 203.0.113.7")
+        assert client_hash(spoofed) == client_hash(real)
+
+
+def test_a_malformed_header_falls_back_rather_than_crashing(monkeypatch):
+    monkeypatch.setattr(ratelimit, "TRUSTED_PROXY_HOPS", 1)
+    assert ratelimit.caller_address("10.0.0.1", "") == "10.0.0.1"
+    assert ratelimit.caller_address("10.0.0.1", " , , ") == "10.0.0.1"
+    assert ratelimit.caller_address(None, None) == "unknown"
+
+
 async def test_a_fresh_caller_is_allowed(app_conn, seeded):
     allowance = await ratelimit.check(app_conn, client_hash("198.51.100.1"))
     assert allowance.allowed

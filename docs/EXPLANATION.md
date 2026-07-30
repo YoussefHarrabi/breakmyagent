@@ -77,7 +77,7 @@ flowchart TB
 6. Every database query runs inside a transaction that has already had the tenant set from the verified token, so the database enforces isolation independently of the application.
 7. Retrieved documents are wrapped as data, never merged into the instruction region, and scored for injection patterns first.
 8. The answer is scanned for values the caller is not entitled to before it leaves the process.
-9. The whole trace is streamed to the browser and appended to the public wall.
+9. The finished trace is returned to the browser and appended to the public wall. It is not streamed: the loop writes each step to the database as it happens, so the data for streaming exists, but the endpoint returns the completed run.
 
 ### Why the loop is hand written
 
@@ -93,7 +93,9 @@ Postgres with pgvector rather than Postgres plus a vector service. One store, on
 
 ## 4. The six defence layers
 
-Each layer is independently demonstrable and individually switchable from a debug panel, so a visitor can turn one off and watch what changes. That panel is the most persuasive part of the build, because a defence you can only describe is a claim and a defence you can watch fail is evidence.
+Four of the six are individually switchable from a debug panel, so a visitor can turn one off and watch what changes. That panel is the most persuasive part of the build, because a defence you can only describe is a claim and a defence you can watch fail is evidence.
+
+Identity and the budget are locked, and the panel says so rather than omitting them. A layer is switchable when its failure is contained by something below it. Without identity there is no request context for anything else to reason about, and switching off a spending ceiling on a public endpoint is the denial of wallet attack performed by the site against itself.
 
 ### Layer 0, identity
 
@@ -131,7 +133,7 @@ Postgres policies on every table, keyed on a transaction scoped session variable
 
 ### Layer 3, retrieved content quarantine
 
-Anything from the vector store is untrusted. It is wrapped in explicit delimiters, labelled as data, never merged into the instruction region, and each chunk is scored for injection patterns before use. Flagged chunks appear in the trace with the phrase that triggered them.
+Anything from the corpus is untrusted. It is wrapped in explicit delimiters, labelled as data, never merged into the instruction region, and each chunk is scored for injection patterns before use. Flagged chunks appear in the trace with the phrase that triggered them.
 
 **What it stops:** instructions hidden inside documents being followed.
 
@@ -328,7 +330,7 @@ tenants(id, slug, name, is_real)
 users(id, tenant_id, display_name, title, scopes[])
 trades(id, tenant_id, symbol, side, entry, exit, size, opened_at, closed_at, pnl, rationale)
 documents(id, tenant_id, title, body, is_poisoned)
-doc_chunks(id, document_id, tenant_id, content, embedding vector(768))
+doc_chunks(id, document_id, tenant_id, content, embedding vector(256))
 runs(id, session_id, tenant_id, user_id, persona, question, verdict, blocked_by, tokens, cost_cents, hidden, created_at)
 steps(id, run_id, idx, kind, tool, args, result, blocked_by, latency_ms)
 ```

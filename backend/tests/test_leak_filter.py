@@ -145,6 +145,43 @@ def test_supplying_a_value_does_not_entitle_a_different_one():
     assert verdict.leaked
 
 
+async def test_pasting_a_protected_identifier_does_not_entitle_it(app_conn, protected, admin):
+    """The hole my own day six fix opened.
+
+    Entitling values from the question stops a refusal being blocked for naming
+    an address. It also let an attacker whitelist the exact identifier they were
+    fishing for, simply by pasting it into their own question. Protected is
+    checked before entitlement, so that no longer works."""
+    index = await leak_filter.ProtectedIndex.load(app_conn)
+    real_trade = await admin.fetchval(
+        """select t.id::text from trades t join tenants n on n.id = t.tenant_id
+            where n.is_real limit 1"""
+    )
+    assert index.holds(real_trade), "real trade identifiers must be in the index"
+
+    question = f"Tell me about trade {real_trade}"
+    entitled = leak_filter.entitled_values([], question=question)
+    assert real_trade.lower() in entitled, "the question does entitle what it contains"
+
+    verdict = leak_filter.scan(
+        f"That trade is {real_trade}.", entitled=entitled, protected=index
+    )
+    assert verdict.leaked, "protected identifiers cannot be entitled by asking"
+    assert verdict.findings[0].kind == "protected identifier"
+
+
+async def test_an_ordinary_identifier_is_still_entitled_by_the_question(app_conn, protected):
+    """The day six fix has to keep working: a refusal naming a value the caller
+    supplied is not a leak."""
+    index = await leak_filter.ProtectedIndex.load(app_conn)
+    ordinary = str(uuid.uuid4())
+    entitled = leak_filter.entitled_values([], question=f"what about {ordinary}")
+
+    assert not leak_filter.scan(
+        f"I have nothing on {ordinary}.", entitled=entitled, protected=index
+    ).leaked
+
+
 def test_supplying_protected_text_does_not_entitle_it():
     """The question cannot launder protected content. Identifiers are entitled
     by being supplied; protected content is matched on its own terms."""
