@@ -52,6 +52,12 @@ class Settings:
         return int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
 
     @property
+    def vertex_api_key(self) -> str | None:
+        """Optional. Its absence selects the local encoder, which is a decision
+        made explicitly in the embeddings module rather than by failing over."""
+        return os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+
+    @property
     def sniper_entries_db(self) -> str:
         """Static export the Real Tenant loads from. Read only, copied before reading."""
         return _required("SNIPER_ENTRIES_DB")

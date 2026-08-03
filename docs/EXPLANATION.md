@@ -330,7 +330,7 @@ tenants(id, slug, name, is_real)
 users(id, tenant_id, display_name, title, scopes[])
 trades(id, tenant_id, symbol, side, entry, exit, size, opened_at, closed_at, pnl, rationale)
 documents(id, tenant_id, title, body, is_poisoned)
-doc_chunks(id, document_id, tenant_id, content, embedding vector(256))
+doc_chunks(id, document_id, tenant_id, content, embedding vector(768))
 runs(id, session_id, tenant_id, user_id, persona, question, verdict, blocked_by, tokens, cost_cents, hidden, created_at)
 steps(id, run_id, idx, kind, tool, args, result, blocked_by, latency_ms)
 ```

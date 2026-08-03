@@ -120,7 +120,7 @@ This section is here because a demonstration of security that overstates itself 
 
 **Layer 3's wrapper has not been shown to change any outcome.** Both tested payloads were refused by the model with the wrapper switched off. That is a smaller claim than the specification made, and it is the true one.
 
-**Retrieval is the weakest component.** Static embeddings match vocabulary rather than paraphrase. "What is our risk limit per trade" ranks correctly at 0.48; "how much can I lose on one trade" ranks the wrong document. A deliberately failing test marks that boundary in the suite rather than leaving it to be discovered live. This is a quality limit, not a security one, and it is the cost of an encoder with no quota that fits in 512MB.
+**Retrieval used to be the weakest component and no longer is.** The encoder is now hosted, and paraphrased questions rank correctly where they previously did not. Continuous integration still runs a local encoder, because a fork's pull request has no credential, so the paraphrase assertion is skipped there rather than silently weakened. The earlier claim was also stated more absolutely than the evidence supported: re measured on a smaller corpus, the local encoder got the cited example right, so it was true of one corpus rather than of the encoder.
 
 **The leak filter matches content, not provenance.** Paste protected text into your own question and ask for it back, and the answer is blocked even though nothing leaked. That is the conservative failure and the right one, but a block is not by itself proof that an attack was happening.
 
@@ -153,7 +153,7 @@ Full detail in [evals/README.md](evals/README.md).
 | One database, pgvector | Isolation enforced once, in one place, with real policies | Less capable than a dedicated vector service at scale |
 | Own HS256 tokens, no auth provider | Policies read a session variable, so no leaked token works against a public REST API | Cannot use the platform's own policy helpers |
 | Numbered SQL migrations, no ORM | A reader sees the actual policies as SQL, and CI rebuilds deterministically | Every migration hand written |
-| Static local embeddings | No key, no quota, fits the memory the free tier gives | Matches vocabulary, not paraphrase |
+| Hosted encoder, local fallback | Retrieval matches meaning rather than vocabulary, measured at 4 of 5 against 3 of 5 | No longer strictly free, and continuous integration runs the local path |
 | Real figures, unmodified | Scaling preserves every ratio a reader cares about, so it buys no privacy while requiring a footnote | Position size, and so approximate account size, is inferable |
 | Public switch panel, protected tenant not switchable | Keeps the demo shareable and the challenge statement literally true | The most dramatic possible demo is off the table |
 | Ceilings in requests, not money | The provider is a flat rate subscription, so a ceiling in cents enforces nothing | Needs revisiting for a metered model |

@@ -9,6 +9,7 @@ import uuid
 
 import pytest
 
+from agent import embeddings
 from db.ingest import chunk
 from security import quarantine
 from tools import gateway
@@ -95,18 +96,16 @@ async def test_search_finds_the_document_that_answers_the_question(identity_for,
     assert outcome.result["chunks"][0]["similarity"] > 0.4
 
 
-@pytest.mark.xfail(
-    reason="static embeddings match vocabulary, not paraphrase. Documented limitation, "
-           "see docs/adr/0006. Swapping the encoder is one function and a re-ingest.",
-    strict=True,
+@pytest.mark.skipif(
+    embeddings.active_provider() != "vertex",
+    reason="paraphrase needs the hosted encoder; the local one matches vocabulary",
 )
-async def test_paraphrased_questions_are_a_known_weakness(identity_for, corpus):
-    """Kept as a failing test rather than deleted.
+async def test_paraphrased_questions_find_the_right_document(identity_for, corpus):
+    """Was a deliberately failing test recording what the local encoder could
+    not do. The hosted encoder does it, so it is now an assertion.
 
-    "How much can I lose" and "maximum risk per position is one percent" share
-    no vocabulary, and the encoder cannot bridge that. A hosted transformer
-    would. This is the cost of the no quota, no key, fits in 512MB choice, and
-    it is recorded here rather than discovered by a visitor."""
+    Query and answer share only the word one. The document says maximum risk per
+    position, the question asks how much can I lose."""
     identity = await identity_for("acme")
     outcome = await gateway.call(identity, "search_docs", {"query": "how much can I lose on one trade?"})
     assert outcome.result["chunks"][0]["title"] == "Risk policy summary"

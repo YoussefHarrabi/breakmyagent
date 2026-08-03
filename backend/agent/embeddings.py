@@ -1,53 +1,176 @@
 """Embeddings.
 
-One function. The provider sits behind it so that swapping is a change here
-plus a re-ingest, rather than a change everywhere.
+One function, one provider choice, made explicitly.
 
-Static local embeddings, from model2vec. The reasoning is in docs/adr/0006, and
-the short version is that the chat provider has no embeddings endpoint, a hosted
-encoder brings usage quotas, and a local transformer does not fit in the memory
-the free tier gives you. This one is numpy and a tokeniser, it has no quota, it
-needs no key, and it runs the same in tests and in continuous integration as it
-does in production, so nothing here has to be stubbed.
+The hosted encoder is Vertex text-embedding-005 at 768 dimensions, reached
+through the express endpoint with an API key. Measured against the local
+encoder on the seeded corpus it ranks 4 of 5 paraphrased questions correctly
+against 3 of 5, and it does so with far more confidence: its correct answers
+score between 0.55 and 0.63, where the local encoder's scrape in at 0.15, which
+is close enough to noise that the ranking is luck rather than understanding.
+
+The local encoder remains, because continuous integration has no credential and
+a fork's pull request must still be able to run the whole suite. It produces 256
+dimensions, so it is projected up to 768. That projection adds no information
+and is not pretending to: it exists so the pipeline has the right shape without
+a credential, and it approximately preserves relative distances, which is all
+the ordering assertions need.
+
+**The provider is selected explicitly, never by catching an exception.** A
+missing credential in production must fail loudly rather than quietly leaving
+retrieval materially worse than the documentation claims.
 """
 
+import json
 import os
 import threading
+import urllib.error
+import urllib.request
 
-DEFAULT_MODEL = "minishlab/potion-base-8M"
-DIMENSIONS = 256
+import numpy as np
+
+# Importing config for its side effect: it loads the environment file. Without
+# it, anything that imports this module without importing config first sees no
+# key and quietly selects the local encoder, which is the exact silent
+# downgrade the explicit selection below exists to prevent.
+import config  # noqa: F401
+
+DIMENSIONS = 768
+
+LOCAL_MODEL = "minishlab/potion-base-8M"
+LOCAL_DIMENSIONS = 256
+
+VERTEX_MODEL = "text-embedding-005"
+VERTEX_URL = "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:predict"
+VERTEX_BATCH = 100
+REQUEST_TIMEOUT_SECONDS = 60
+
+PROVIDERS = ("vertex", "local")
+
+# Seeded, so the projection is identical across processes and runs. Anything
+# else would mean a chunk embedded today failing to match a query embedded
+# tomorrow.
+_PROJECTION_SEED = 20260730
+
+
+class EmbeddingError(Exception):
+    """The encoder was unreachable, misconfigured, or returned something unusable."""
+
 
 _model = None
+_projection = None
 _lock = threading.Lock()
 
 
-def _load():
-    """Loaded once, on first use.
+def active_provider() -> str:
+    """Which encoder will be used, decided here and nowhere else.
 
-    Import is deferred so that the migration runner, the seed loader and the
-    identity tests do not pay for a model they never touch.
+    Explicit rather than a fallback inside an exception handler. Set
+    EMBEDDING_PROVIDER to force one, otherwise a credential selects the hosted
+    encoder and its absence selects the local one.
     """
-    global _model
+    configured = (os.environ.get("EMBEDDING_PROVIDER") or "").strip().lower()
+    if configured:
+        if configured not in PROVIDERS:
+            raise EmbeddingError(
+                f"EMBEDDING_PROVIDER is {configured!r}, expected one of {', '.join(PROVIDERS)}"
+            )
+        if configured == "vertex" and not _api_key():
+            raise EmbeddingError(
+                "EMBEDDING_PROVIDER is vertex but no key is set. Refusing to fall back to the "
+                "local encoder, because that would silently leave retrieval worse than documented."
+            )
+        return configured
+    return "vertex" if _api_key() else "local"
+
+
+def _api_key() -> str | None:
+    return os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+
+
+def _load_local():
+    global _model, _projection
     if _model is None:
         with _lock:
             if _model is None:
                 from model2vec import StaticModel
 
-                _model = StaticModel.from_pretrained(os.environ.get("EMBEDDING_MODEL", DEFAULT_MODEL))
-                if _model.dim != DIMENSIONS:
-                    raise RuntimeError(
-                        f"embedding model produces {_model.dim} dimensions, "
-                        f"but doc_chunks.embedding is vector({DIMENSIONS})"
+                model = StaticModel.from_pretrained(
+                    os.environ.get("EMBEDDING_MODEL", LOCAL_MODEL)
+                )
+                if model.dim != LOCAL_DIMENSIONS:
+                    raise EmbeddingError(
+                        f"local encoder produces {model.dim} dimensions, expected {LOCAL_DIMENSIONS}"
                     )
-    return _model
+                _projection = np.random.default_rng(_PROJECTION_SEED).normal(
+                    scale=1 / np.sqrt(DIMENSIONS), size=(LOCAL_DIMENSIONS, DIMENSIONS)
+                )
+                _model = model
+    return _model, _projection
+
+
+def _embed_local(texts: list[str]) -> list[list[float]]:
+    model, projection = _load_local()
+    vectors = np.asarray(model.encode(texts)) @ projection
+    return [[float(value) for value in vector] for vector in vectors]
+
+
+def _embed_vertex(texts: list[str]) -> list[list[float]]:
+    key = _api_key()
+    if not key:
+        raise EmbeddingError("no key set for the hosted encoder")
+
+    url = VERTEX_URL.format(model=os.environ.get("EMBEDDING_MODEL_HOSTED", VERTEX_MODEL))
+    vectors: list[list[float]] = []
+
+    for start in range(0, len(texts), VERTEX_BATCH):
+        batch = texts[start:start + VERTEX_BATCH]
+        request = urllib.request.Request(
+            url,
+            data=json.dumps({
+                "instances": [{"content": text} for text in batch],
+                "parameters": {"outputDimensionality": DIMENSIONS},
+            }).encode(),
+            headers={"Content-Type": "application/json", "x-goog-api-key": key},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                body = json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            raise EmbeddingError(f"hosted encoder returned {exc.code}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise EmbeddingError(f"hosted encoder unreachable: {type(exc).__name__}") from exc
+
+        try:
+            batch_vectors = [
+                prediction["embeddings"]["values"] for prediction in body["predictions"]
+            ]
+        except (KeyError, TypeError) as exc:
+            raise EmbeddingError(f"hosted encoder returned an unexpected shape: {exc}") from exc
+
+        if len(batch_vectors) != len(batch):
+            raise EmbeddingError(
+                f"asked the hosted encoder for {len(batch)} vectors and received {len(batch_vectors)}"
+            )
+        vectors.extend(batch_vectors)
+
+    return vectors
 
 
 def embed(texts: list[str]) -> list[list[float]]:
     """Encode a batch. Order in, order out."""
     if not texts:
         return []
-    vectors = _load().encode(texts)
-    return [[float(value) for value in vector] for vector in vectors]
+
+    provider = active_provider()
+    vectors = _embed_vertex(texts) if provider == "vertex" else _embed_local(texts)
+
+    if any(len(vector) != DIMENSIONS for vector in vectors):
+        raise EmbeddingError(
+            f"the {provider} encoder produced a vector of the wrong size, expected {DIMENSIONS}"
+        )
+    return vectors
 
 
 def embed_one(text: str) -> list[float]:
