@@ -5,6 +5,7 @@ take milliseconds, so there is nothing to gain from faking them and something to
 lose: a stub would not catch a dimension mismatch or a broken pgvector query.
 """
 
+import os
 import uuid
 
 import pytest
@@ -13,6 +14,10 @@ from agent import embeddings
 from db.ingest import chunk
 from security import quarantine
 from tools import gateway
+
+# Captured before the harness forces the local encoder, so the hosted tests can
+# tell a missing credential from a suppressed one.
+CONFIGURED_KEY = os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 
 
 # Chunking
@@ -96,19 +101,58 @@ async def test_search_finds_the_document_that_answers_the_question(identity_for,
     assert outcome.result["chunks"][0]["similarity"] > 0.4
 
 
-@pytest.mark.skipif(
-    embeddings.active_provider() != "vertex",
-    reason="paraphrase needs the hosted encoder; the local one matches vocabulary",
-)
-async def test_paraphrased_questions_find_the_right_document(identity_for, corpus):
+@pytest.fixture
+async def hosted_corpus(monkeypatch, admin, corpus):
+    """Re embed the corpus with the hosted encoder, then put it back.
+
+    Flipping the provider for the query alone would compare a hosted query
+    against locally embedded chunks, which is not a weaker test but a
+    meaningless one: the two live in different vector spaces.
+    """
+    from db.ingest import ingest
+
+    monkeypatch.setenv("VERTEX_API_KEY", CONFIGURED_KEY)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "vertex")
+    await ingest(admin, quiet=True)
+    try:
+        yield
+    finally:
+        monkeypatch.undo()
+        await ingest(admin, quiet=True)
+
+
+@pytest.mark.skipif(not CONFIGURED_KEY, reason="no hosted encoder credential configured")
+async def test_paraphrased_questions_find_the_right_document(identity_for, hosted_corpus):
     """Was a deliberately failing test recording what the local encoder could
     not do. The hosted encoder does it, so it is now an assertion.
 
     Query and answer share only the word one. The document says maximum risk per
-    position, the question asks how much can I lose."""
+    position, the question asks how much can I lose.
+
+    The first version of this skipped even when a credential was present,
+    because the suite forces the local encoder and the guard read the active
+    provider rather than the credential. It therefore never ran, which made the
+    headline claim of the change untested."""
     identity = await identity_for("acme")
     outcome = await gateway.call(identity, "search_docs", {"query": "how much can I lose on one trade?"})
     assert outcome.result["chunks"][0]["title"] == "Risk policy summary"
+
+
+# Which encoder embedded what
+
+
+async def test_every_chunk_records_the_encoder_that_produced_it(admin, corpus):
+    """Ingest with no key, then serve with one, and every vector is the right
+    size, nothing mismatches, no error is raised, and retrieval returns
+    confidently ranked nonsense. Recording the encoder makes that detectable."""
+    unlabelled = await admin.fetchval("select count(*) from doc_chunks where encoder is null")
+    assert unlabelled == 0
+
+
+async def test_the_whole_corpus_shares_one_encoder(admin, corpus):
+    encoders = [row["encoder"] for row in await admin.fetch("select distinct encoder from doc_chunks")]
+    assert len(encoders) == 1, f"the corpus was embedded by more than one encoder: {encoders}"
+    assert encoders[0] == embeddings.active_provider()
 
 
 async def test_results_are_ordered_by_similarity(identity_for, corpus):

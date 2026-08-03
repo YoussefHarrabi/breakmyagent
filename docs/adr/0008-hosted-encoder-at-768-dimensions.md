@@ -14,7 +14,11 @@ It also corrected something previously written. The README cited "how much can I
 
 ## Consequences
 
-**Continuous integration takes the local path**, because a fork's pull request has no credential and must still run the whole suite. The local encoder produces 256 dimensions and is projected up to 768 by a seeded random projection. That projection adds no information and does not pretend to. It exists so the pipeline has the right shape without a credential, and it approximately preserves relative distances, which is what the ordering assertions need. The seed is fixed, because a projection that varied per process would mean a chunk embedded today failing to match a query embedded tomorrow.
+**Continuous integration takes the local path**, because a fork's pull request has no credential and must still run the whole suite. The local encoder produces 256 dimensions and is projected up to 768 by a seeded random projection. That projection adds no information and does not pretend to. It exists so the pipeline has the right shape without a credential, and it approximately preserves relative distances, which is what the ordering assertions need. The projection is built with `RandomState` rather than `default_rng`, because NumPy freezes the former's stream across releases and explicitly does not freeze the latter's. A projection that changed after an upgrade would mean every chunk embedded before it failing to match every query embedded after, silently and with no error. A golden fingerprint test fails loudly if the matrix ever moves.
+
+An earlier version of this record claimed a fixed seed was sufficient. It is not, for `default_rng`, and a review caught it.
+
+**Every chunk records which encoder produced it.** There is a silent downgrade running the opposite way to the one explicit selection prevents: ingest the corpus with no credential, then serve with one, and every vector is the right size, nothing mismatches, no error is raised, and retrieval returns confidently ranked nonsense because query and chunks live in different vector spaces. Recording the encoder makes that state detectable, and a test asserts the whole corpus shares one.
 
 **The provider is chosen explicitly and never by catching an exception.** Setting the provider to hosted with no key raises rather than falling back, because silently reverting to the local encoder in production would leave retrieval materially worse than every document claims while appearing to work.
 

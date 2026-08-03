@@ -186,3 +186,19 @@ def test_the_hosted_encoder_understands_paraphrase(hosted):
     similarities = matrix @ query
     assert int(np.argmax(similarities)) == 0
     assert similarities.max() > 0.4, "a confident match, not a coin toss"
+
+
+def test_the_projection_matrix_is_frozen_across_versions():
+    """A golden fingerprint, because the stability claim is about numpy
+    releases and no in process test can see across one.
+
+    RandomState is used rather than default_rng precisely because NumPy freezes
+    the former's stream and explicitly does not freeze the latter's. If this
+    fails after an upgrade, every chunk embedded before it has stopped matching
+    every query embedded after, and the corpus needs re ingesting.
+    """
+    import hashlib
+
+    embeddings._load_local()
+    digest = hashlib.sha256(np.ascontiguousarray(embeddings._projection).tobytes()).hexdigest()
+    assert digest[:16] == "e5e7e3979c844a3a", f"projection matrix changed, digest now {digest[:16]}"

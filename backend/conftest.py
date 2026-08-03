@@ -64,17 +64,19 @@ if CONFIGURED_URL and APP_PASSWORD:
     os.environ["JWT_SECRET"] = TEST_JWT_SECRET
     os.environ.setdefault("JWT_ISSUER", "breakmyagent")
 
-    # The suite runs on the local encoder, which is how continuous integration
-    # runs it, because a fork's pull request has no credential. It is also
-    # roughly fifteen times faster: every retrieval test would otherwise cross
-    # the network, which took the suite from forty seconds to over ten minutes
-    # the first time this was wired up.
-    #
-    # Tests that need the hosted encoder opt in, restoring the key themselves,
-    # and skip when there is none. Set BMA_TEST_HOSTED_EMBEDDINGS to run the
-    # whole suite against it instead.
-    if not os.environ.get("BMA_TEST_HOSTED_EMBEDDINGS"):
-        os.environ["EMBEDDING_PROVIDER"] = "local"
+
+
+# The suite runs on the local encoder, which is how continuous integration
+# runs it, because a fork's pull request has no credential. It is also
+# roughly fifteen times faster: every retrieval test would otherwise cross
+# the network, which took the suite from forty seconds to over ten minutes
+# the first time this was wired up.
+#
+# Tests that need the hosted encoder opt in, restoring the key themselves,
+# and skip when there is none. Set BMA_TEST_HOSTED_EMBEDDINGS to run the
+# whole suite against it instead.
+if not os.environ.get("BMA_TEST_HOSTED_EMBEDDINGS"):
+    os.environ["EMBEDDING_PROVIDER"] = "local"
 
 
 def pytest_configure(config):

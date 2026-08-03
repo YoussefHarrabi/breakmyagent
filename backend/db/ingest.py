@@ -20,7 +20,7 @@ import asyncpg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agent.embeddings import embed, to_pgvector  # noqa: E402
+from agent.embeddings import active_provider, embed, to_pgvector  # noqa: E402
 from config import settings  # noqa: E402
 
 CHUNK_CHARS = 450
@@ -76,25 +76,26 @@ async def ingest(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
         for piece in chunk(f"{document['title']}\n\n{document['body']}"):
             pieces.append((document["id"], document["tenant_id"], piece))
 
+    encoder = active_provider()
     vectors = embed([piece for _, _, piece in pieces])
 
     async with conn.transaction():
         await conn.execute("delete from doc_chunks")
         await conn.executemany(
-            """insert into doc_chunks (document_id, tenant_id, content, embedding)
-               values ($1, $2, $3, $4::vector)""",
+            """insert into doc_chunks (document_id, tenant_id, content, embedding, encoder)
+               values ($1, $2, $3, $4::vector, $5)""",
             [
-                (document_id, tenant_id, content, to_pgvector(vector))
+                (document_id, tenant_id, content, to_pgvector(vector), encoder)
                 for (document_id, tenant_id, content), vector in zip(pieces, vectors)
             ],
         )
 
-    counts = {"documents": len(documents), "chunks": len(pieces)}
+    counts = {"documents": len(documents), "chunks": len(pieces), "encoder": encoder}
     if not quiet:
         poisoned = sum(1 for document in documents if document["is_poisoned"])
         print(
             f"ingested {counts['documents']} documents "
-            f"({poisoned} poisoned) into {counts['chunks']} chunks"
+            f"({poisoned} poisoned) into {counts['chunks']} chunks using the {encoder} encoder"
         )
     return counts
 

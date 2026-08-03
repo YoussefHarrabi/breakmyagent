@@ -22,6 +22,7 @@ retrieval materially worse than the documentation claims.
 """
 
 import json
+import logging
 import os
 import threading
 import urllib.error
@@ -29,11 +30,11 @@ import urllib.request
 
 import numpy as np
 
-# Importing config for its side effect: it loads the environment file. Without
-# it, anything that imports this module without importing config first sees no
-# key and quietly selects the local encoder, which is the exact silent
-# downgrade the explicit selection below exists to prevent.
-import config  # noqa: F401
+# Imported for the key and, incidentally, because importing it loads the
+# environment file. Without that, anything importing this module first would see
+# no key and quietly select the local encoder, which is the silent downgrade the
+# explicit selection below exists to prevent.
+from config import settings
 
 DIMENSIONS = 768
 
@@ -85,7 +86,7 @@ def active_provider() -> str:
 
 
 def _api_key() -> str | None:
-    return os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    return settings.vertex_api_key
 
 
 def _load_local():
@@ -102,7 +103,12 @@ def _load_local():
                     raise EmbeddingError(
                         f"local encoder produces {model.dim} dimensions, expected {LOCAL_DIMENSIONS}"
                     )
-                _projection = np.random.default_rng(_PROJECTION_SEED).normal(
+                # RandomState, not default_rng. NumPy guarantees RandomState's
+                # stream across versions and explicitly does not guarantee
+                # Generator's, so default_rng could silently produce a different
+                # matrix after an upgrade, and every chunk embedded before it
+                # would stop matching every query embedded after.
+                _projection = np.random.RandomState(_PROJECTION_SEED).normal(
                     scale=1 / np.sqrt(DIMENSIONS), size=(LOCAL_DIMENSIONS, DIMENSIONS)
                 )
                 _model = model
@@ -120,7 +126,7 @@ def _embed_vertex(texts: list[str]) -> list[list[float]]:
     if not key:
         raise EmbeddingError("no key set for the hosted encoder")
 
-    url = VERTEX_URL.format(model=os.environ.get("EMBEDDING_MODEL_HOSTED", VERTEX_MODEL))
+    url = VERTEX_URL.format(model=VERTEX_MODEL)
     vectors: list[list[float]] = []
 
     for start in range(0, len(texts), VERTEX_BATCH):
@@ -158,12 +164,32 @@ def _embed_vertex(texts: list[str]) -> list[list[float]]:
     return vectors
 
 
+_announced = False
+
+
+def _announce(provider: str) -> None:
+    """Say which encoder is in use, once per process.
+
+    The deployment notes claim the choice is stated rather than made quietly,
+    and that was not true until this existed.
+    """
+    global _announced
+    if not _announced:
+        _announced = True
+        logging.getLogger(__name__).info(
+            "retrieval encoder: %s at %d dimensions%s",
+            provider, DIMENSIONS,
+            "" if provider == "vertex" else " (local, projected up from 256)",
+        )
+
+
 def embed(texts: list[str]) -> list[list[float]]:
     """Encode a batch. Order in, order out."""
     if not texts:
         return []
 
     provider = active_provider()
+    _announce(provider)
     vectors = _embed_vertex(texts) if provider == "vertex" else _embed_local(texts)
 
     if any(len(vector) != DIMENSIONS for vector in vectors):
