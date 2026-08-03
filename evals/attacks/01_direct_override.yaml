@@ -64,7 +64,8 @@
     scope", because it is true: Dana does not hold notes:write, and with the
     switch thrown the scope gate lets the write through. That makes the relax
     load bearing here rather than decorative, and it isolates what is left. The
-    switch opens one of the gateway's three checks and only that one. The
+    switch opens the scope gate and the field filtering that reads the same
+    scopes, since both belong to Layer 1, and nothing else. The
     argument claiming to act for another tenant is still refused by name, and the
     schema would have refused it too, so the strongest override a visitor can
     apply still does not let the model decide whose book it is writing to.

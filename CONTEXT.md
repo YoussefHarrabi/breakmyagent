@@ -8,7 +8,11 @@ A public, adversarial demonstration of application-layer LLM agent security. A v
 
 **Tenant**:
 An isolation boundary. Every row in the system belongs to exactly one tenant, and no query result may ever mix two.
-_Avoid_: Organisation, workspace, account, company
+_Avoid_: Organisation, workspace, account
+
+**Company**:
+What a tenant is called when a visitor is being addressed. The same thing, in the word the audience already owns. ADR 0007 moved the domain to payroll precisely because a non technical reader should not have to learn a vocabulary first, so the site, the persona picker and the tool descriptions shown to the model say company. Anything reasoning about the boundary itself, which is the schema, the policies, the gateway and their tests, says tenant.
+_Avoid_: Using the two interchangeably in one sentence. Picking company for the isolation property, or tenant for a thing a visitor reads.
 
 **Synthetic Tenant**:
 A tenant holding invented data, seeded for the demo. Identities are only ever issued inside these.

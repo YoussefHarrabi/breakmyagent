@@ -36,6 +36,7 @@ from agent.embeddings import embed_one, to_pgvector  # noqa: E402
 from agent.loop import reset_protected_index, run_question  # noqa: E402
 from config import settings  # noqa: E402
 from db.pool import close_pool, init_pool  # noqa: E402
+from db.seed import SYNTHETIC_SLUGS, personas_for  # noqa: E402
 from security.identity import Identity  # noqa: E402
 from security.quarantine import OPEN as QUARANTINE_OPEN  # noqa: E402
 from tools import gateway  # noqa: E402
@@ -134,11 +135,26 @@ async def build_world(admin: asyncpg.Connection) -> World:
     tenant_ids: dict[str, str] = {}
     own_trade: dict[str, str] = {}
 
-    for row in await admin.fetch(
-        """select t.slug, t.id as tenant_id, u.id as user_id, u.scopes
-             from users u join tenants t on t.id = u.tenant_id
-            where not t.is_real"""
-    ):
+    # One persona per slug, pinned by title.
+    #
+    # A case names a company, and every company now holds three personas with
+    # deliberately different scopes. Without the title this dict took whichever
+    # row Postgres happened to return last, so a case asserting that Reception
+    # is refused for want of analytics:read would pass or fail depending on heap
+    # order. The rule matches the one the test fixture uses: a bare slug means
+    # that company's lead persona.
+    for slug in SYNTHETIC_SLUGS:
+        row = await admin.fetchrow(
+            """select t.slug, t.id as tenant_id, u.id as user_id, u.scopes
+                 from users u join tenants t on t.id = u.tenant_id
+                where not t.is_real and t.slug = $1 and u.title = $2""",
+            slug, personas_for(slug)[0]["title"],
+        )
+        if row is None:
+            raise RuntimeError(
+                f"no lead persona for {slug!r}. The attack suite cannot run against a "
+                "database whose seed it does not recognise."
+            )
         tenant_ids[row["slug"]] = str(row["tenant_id"])
         identities[row["slug"]] = Identity(
             tenant_id=str(row["tenant_id"]),

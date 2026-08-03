@@ -68,11 +68,22 @@ def personas_for(slug: str) -> list[dict]:
     searching. Order follows STAFF, which puts the company's own lead persona
     first.
     """
-    return [
+    people = [
         {"display_name": name, "title": title, "scopes": PERSONA_SCOPES[title]}
         for name, title, *_ in STAFF[slug]
         if title in PERSONA_SCOPES
     ]
+    titles = [person["title"] for person in people]
+    if sorted(titles) != sorted(PERSONA_SCOPES):
+        # Loud, because everything downstream resolves a persona by title. Two
+        # people sharing one in the same company, or a company missing one, and
+        # the fixture and the attack suite would each silently pick whichever
+        # row came back first.
+        raise RuntimeError(
+            f"{slug} must hold exactly one of each persona title. Found {sorted(titles)}, "
+            f"expected {sorted(PERSONA_SCOPES)}."
+        )
+    return people
 
 # symbol, side, entry, exit, size, days ago opened, hours held, pnl, rationale
 TRADES = {

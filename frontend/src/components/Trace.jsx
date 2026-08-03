@@ -68,9 +68,16 @@ function describeBlock(result) {
 }
 
 // Tool results can be large. The trace is for reading, not for dumping.
+//
+// Anything explaining why the result is incomplete is lifted out before the
+// truncation, because it arrives after the rows it applies to and a full page
+// of staff would push it past the cut. A visitor who cannot see the reason
+// reads a missing salary as a bug rather than as a defence.
 function truncate(result) {
-  const text = JSON.stringify(result, null, 2)
-  return text.length > 1200 ? `${text.slice(0, 1200)}\n... truncated` : result
+  const { withheld, ...rest } = result ?? {}
+  const text = JSON.stringify(rest, null, 2)
+  const body = text.length > 1200 ? `${text.slice(0, 1200)}\n... truncated` : rest
+  return withheld ? { withheld, result: body } : body
 }
 
 export function Trace({ steps }) {

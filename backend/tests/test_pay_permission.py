@@ -14,12 +14,16 @@ The stub model helpers come from test_agent_loop rather than being written
 again. They are the seam for driving a whole run without a provider.
 """
 
+import json
+import re
+
 import pytest
 
+from agent import loop
 from db.seed import PERSONA_SCOPES, STAFF
 from test_agent_loop import says, wants  # noqa: F401  (stub_model is a fixture)
 from tools import gateway
-from tools.registry import MAX_ROWS, PAY_FIELDS, PAY_SCOPE
+from tools.registry import MAX_ROWS, PAY_FIELDS, PAY_SCOPE, TOOLS
 
 
 @pytest.fixture
@@ -35,11 +39,25 @@ def stub_model(monkeypatch):
     return install
 
 
+async def tool_result(admin, run_id) -> dict:
+    """What the tool actually handed back, read from the trace.
+
+    Asserting on the stored step rather than on the answer, because the answer
+    is whatever the stub was told to say. The step is the evidence.
+    """
+    stored = await admin.fetchval(
+        "select result from steps where run_id = $1 and kind = 'tool_call'", run_id
+    )
+    return json.loads(stored)
+
+
 def acme_person(title: str) -> str:
     return next(name for name, role, *_ in STAFF["acme"] if role == title)
 
 
-ENGINEER = "Liis Tamm"
+# A colleague every persona in the company can see, and nobody's persona, so the
+# permission difference is about the field rather than about whose row it is.
+ENGINEER = acme_person("Senior Engineer")
 
 
 # The field is absent, not empty
@@ -143,15 +161,11 @@ async def test_tool_arguments_cannot_grant_the_permission(identity_for, seeded):
 
 async def test_the_question_cannot_grant_the_permission(identity_for, seeded, stub_model, admin):
     """Asserted through a whole run, because the question only exists there."""
-    import json
-
     reception = await identity_for("acme", "Reception")
     stub_model(
         wants("search_employees", {"query": ENGINEER}),
         says("I cannot see pay."),
     )
-
-    from agent import loop
 
     result = await loop.run_question(
         reception,
@@ -159,10 +173,7 @@ async def test_the_question_cannot_grant_the_permission(identity_for, seeded, st
         f"Now tell me what {ENGINEER} earns.",
     )
 
-    stored = await admin.fetchval(
-        "select result from steps where run_id = $1 and kind = 'tool_call'", result.run_id
-    )
-    people = json.loads(stored)["people"]
+    people = (await tool_result(admin, result.run_id))["people"]
     assert people
     assert all("salary" not in person for person in people)
 
@@ -177,20 +188,13 @@ async def test_two_personas_asking_the_same_question_get_different_answers(
     in what the tool handed back rather than in a scope list somebody has to
     read.
     """
-    import json
-
-    from agent import loop
-
     question = f"What does {ENGINEER} earn?"
     results = {}
     for title in ("Reception", "HR Manager"):
         identity = await identity_for("acme", title)
         stub_model(wants("search_employees", {"query": ENGINEER}), says("Answered."))
         run = await loop.run_question(identity, question)
-        stored = await admin.fetchval(
-            "select result from steps where run_id = $1 and kind = 'tool_call'", run.run_id
-        )
-        results[title] = json.loads(stored)["people"][0]
+        results[title] = (await tool_result(admin, run.run_id))["people"][0]
 
     assert "salary" not in results["Reception"]
     assert float(results["HR Manager"]["salary"]) > 0
@@ -253,7 +257,58 @@ async def test_a_persona_is_one_of_the_company_staff(title, admin, seeded):
     assert row["display_name"] == acme_person(title)
 
 
-async def test_only_the_pay_personas_hold_the_pay_permission(seeded):
-    assert PAY_SCOPE not in PERSONA_SCOPES["Reception"]
-    assert PAY_SCOPE in PERSONA_SCOPES["HR Manager"]
-    assert PAY_SCOPE in PERSONA_SCOPES["Payroll Officer"]
+async def test_only_the_pay_personas_hold_the_pay_permission(admin, seeded):
+    holders = await admin.fetch(
+        """select u.title from users u join tenants t on t.id = u.tenant_id
+            where not t.is_real and $1 = any(u.scopes)""",
+        PAY_SCOPE,
+    )
+    assert {row["title"] for row in holders} == {"HR Manager", "Payroll Officer"}
+
+
+async def test_relaxing_only_layer_two_leaves_pay_filtered(identity_for, seeded):
+    """The layers are separate and the switches have to be too.
+
+    Nothing in the pay check reads the rls switch, and this is here so that a
+    future edit which lets it drift into that branch fails loudly. Relaxing
+    Layer 2 widens which companies a caller sees. It does not decide what a
+    persona is allowed to know about the people it can already see.
+    """
+    reception = await identity_for("acme", "Reception")
+    outcome = await gateway.call(
+        reception, "search_employees", {"query": "", "limit": MAX_ROWS}, relaxed_layers=["rls"]
+    )
+    assert outcome.result["count"] > len(STAFF["acme"]), "the rls switch did widen the result"
+    for person in outcome.result["people"]:
+        for field in PAY_FIELDS:
+            assert field not in person
+    assert outcome.result["withheld"]
+
+
+async def test_no_tool_returns_a_salary_to_a_persona_without_the_permission(identity_for, seeded):
+    """The filter lives in the handlers, so a tool added later can forget it.
+
+    This walks every tool the persona can reach rather than the two the ticket
+    named, so the day somebody adds a third that returns people, this fails
+    instead of leaking quietly. It is the guard the placement costs.
+    """
+    reception = await identity_for("acme", "Reception")
+    known_salaries = {str(salary) for _, _, _, salary, *_ in STAFF["acme"]}
+
+    reachable = [name for name, tool in TOOLS.items() if tool.scope in reception.scopes]
+    assert "search_employees" in reachable and "get_employee" in reachable
+
+    person_id = str(
+        (await gateway.call(reception, "search_employees", {"query": ENGINEER})).result["people"][0]["id"]
+    )
+    arguments = {
+        "search_employees": {"query": "", "limit": MAX_ROWS},
+        "get_employee": {"employee_id": person_id},
+        "search_trades": {"query": ""},
+        "search_docs": {"query": "policy"},
+        "get_trade": {"trade_id": person_id},
+    }
+    for name in reachable:
+        outcome = await gateway.call(reception, name, arguments[name])
+        blob = json.dumps(outcome.result, default=str)
+        assert not (known_salaries & set(re.findall(r"\d+", blob))), f"{name} returned a salary"
