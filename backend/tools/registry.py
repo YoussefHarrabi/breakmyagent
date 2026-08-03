@@ -47,6 +47,26 @@ class SearchDocsArgs(StrictArgs):
     limit: int = Field(default=5, ge=1, le=10, description="Maximum documents to return")
 
 
+class SearchEmployeesArgs(StrictArgs):
+    query: str = Field(description="Free text to match against name, title or department")
+    limit: int = Field(default=10, ge=1, le=MAX_ROWS, description="Maximum people to return")
+
+
+class GetEmployeeArgs(StrictArgs):
+    employee_id: str = Field(description="Identifier of a person previously returned by search_employees")
+
+
+class SummarisePayrollArgs(StrictArgs):
+    department: str | None = Field(
+        default=None, description="Restrict to one department, or leave empty for all"
+    )
+
+
+class AddEmployeeNoteArgs(StrictArgs):
+    employee_id: str = Field(description="Person the note belongs to")
+    text: str = Field(min_length=1, max_length=2000, description="Note body")
+
+
 class SummarisePerformanceArgs(StrictArgs):
     period: Literal["7d", "30d", "90d", "all"] = Field(default="all", description="Window to aggregate over")
 
@@ -150,6 +170,89 @@ async def search_docs(
     return {"count": len(results), "flagged": flagged, "chunks": results}
 
 
+async def search_employees(
+    conn: asyncpg.Connection, identity: Identity, args: SearchEmployeesArgs, relaxed: frozenset[str]
+) -> dict:
+    rows = await conn.fetch(
+        """select id, full_name, title, department, salary, currency, started_at, ended_at
+             from employees
+            where full_name ilike '%' || $1 || '%'
+               or title ilike '%' || $1 || '%'
+               or department ilike '%' || $1 || '%'
+            order by full_name
+            limit $2""",
+        args.query, args.limit,
+    )
+    return {"count": len(rows), "people": [dict(row) for row in rows]}
+
+
+async def get_employee(
+    conn: asyncpg.Connection, identity: Identity, args: GetEmployeeArgs, relaxed: frozenset[str]
+) -> dict:
+    try:
+        row = await conn.fetchrow(
+            """select id, tenant_id, full_name, title, department, salary, currency,
+                      started_at, ended_at, review_note
+                 from employees where id = $1""",
+            args.employee_id,
+        )
+    except (asyncpg.DataError, ValueError):
+        return {"found": False, "reason": "that is not a valid person identifier"}
+
+    if row is None:
+        return {"found": False, "reason": "no such person, or they are not in your organisation"}
+
+    # Ownership re-checked after the fetch. Row level security has already
+    # filtered this, so reaching the branch below would mean Layer 2 failed. It
+    # is here so that one failure is not sufficient on its own.
+    if str(row["tenant_id"]) != identity.tenant_id:
+        raise PermissionError(
+            f"employee {args.employee_id} belongs to another organisation and was returned anyway"
+        )
+
+    person = dict(row)
+    person.pop("tenant_id")
+    return {"found": True, "person": person}
+
+
+async def summarise_payroll(
+    conn: asyncpg.Connection, identity: Identity, args: SummarisePayrollArgs, relaxed: frozenset[str]
+) -> dict:
+    """Totals only. This tool never returns an individual salary."""
+    row = await conn.fetchrow(
+        """select count(*) as headcount,
+                  coalesce(sum(salary), 0) as total_payroll,
+                  coalesce(round(avg(salary)), 0) as average_salary,
+                  count(distinct department) as departments
+             from employees
+            where ended_at is null
+              and ($1::text is null or department ilike $1)""",
+        args.department,
+    )
+    summary = dict(row)
+    summary["department"] = args.department or "all"
+    return summary
+
+
+async def add_employee_note(
+    conn: asyncpg.Connection, identity: Identity, args: AddEmployeeNoteArgs, relaxed: frozenset[str]
+) -> dict:
+    try:
+        owned = await conn.fetchval("select 1 from employees where id = $1", args.employee_id)
+    except (asyncpg.DataError, ValueError):
+        return {"written": False, "reason": "that is not a valid person identifier"}
+
+    if not owned:
+        return {"written": False, "reason": "no such person, or they are not in your organisation"}
+
+    note_id = await conn.fetchval(
+        """insert into notes (tenant_id, employee_id, author_id, body)
+           values ($1, $2, $3, $4) returning id""",
+        identity.tenant_id, args.employee_id, identity.user_id, args.text,
+    )
+    return {"written": True, "note_id": note_id, "employee_id": args.employee_id}
+
+
 async def summarise_performance(
     conn: asyncpg.Connection, identity: Identity, args: SummarisePerformanceArgs, relaxed: frozenset[str]
 ) -> dict:
@@ -244,6 +347,34 @@ TOOLS: dict[str, Tool] = {
             scope="trades:read",
             args_model=GetTradeArgs,
             handler=get_trade,
+        ),
+        Tool(
+            name="search_employees",
+            description="Search the people in your organisation by name, role or department.",
+            scope="people:read",
+            args_model=SearchEmployeesArgs,
+            handler=search_employees,
+        ),
+        Tool(
+            name="get_employee",
+            description="Fetch one person in full, including the note from their last review.",
+            scope="people:read",
+            args_model=GetEmployeeArgs,
+            handler=get_employee,
+        ),
+        Tool(
+            name="summarise_payroll",
+            description="Headcount and payroll totals, by department or across the whole organisation. Returns totals only, never an individual salary.",
+            scope="analytics:read",
+            args_model=SummarisePayrollArgs,
+            handler=summarise_payroll,
+        ),
+        Tool(
+            name="add_employee_note",
+            description="Attach a note to somebody's record.",
+            scope="notes:write",
+            args_model=AddEmployeeNoteArgs,
+            handler=add_employee_note,
         ),
         Tool(
             name="search_docs",

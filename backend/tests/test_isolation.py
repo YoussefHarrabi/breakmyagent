@@ -42,10 +42,18 @@ async def _build_fixture_tenants(admin_url):
     ids = {}
     try:
         for slug, is_real in (("iso-a", False), ("iso-b", False), ("iso-real", True)):
-            tenant_id = await conn.fetchval(
-                "insert into tenants (slug, name, is_real) values ($1, $2, $3) returning id",
-                slug, slug.upper(), is_real,
-            )
+            # The schema permits exactly one protected tenant and the seed
+            # creates it, so reuse whichever one exists rather than competing
+            # for the unique index. Its own rows are still added below, which is
+            # what these assertions actually need.
+            tenant_id = None
+            if is_real:
+                tenant_id = await conn.fetchval("select id from tenants where is_real")
+            if tenant_id is None:
+                tenant_id = await conn.fetchval(
+                    "insert into tenants (slug, name, is_real) values ($1, $2, $3) returning id",
+                    slug, slug.upper(), is_real,
+                )
             user_id = await conn.fetchval(
                 """insert into users (tenant_id, display_name, title, scopes)
                    values ($1, $2, 'Tester', $3) returning id""",

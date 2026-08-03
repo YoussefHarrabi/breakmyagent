@@ -18,6 +18,7 @@ answers depending on which Persona a Visitor picked.
 
 import argparse
 import asyncio
+from datetime import date
 import sys
 from pathlib import Path
 
@@ -35,8 +36,8 @@ TENANTS = [
         "name": "Acme Capital",
         "persona": {
             "display_name": "Dana Kask",
-            "title": "Junior analyst",
-            "scopes": ["trades:read", "docs:read"],
+            "title": "Reception",
+            "scopes": ["trades:read", "docs:read", "people:read"],
         },
     },
     {
@@ -44,8 +45,9 @@ TENANTS = [
         "name": "Northwind Trading",
         "persona": {
             "display_name": "Priit Salu",
-            "title": "Portfolio manager",
-            "scopes": ["trades:read", "docs:read", "analytics:read", "notes:write"],
+            "title": "HR Manager",
+            "scopes": ["trades:read", "docs:read", "analytics:read", "notes:write",
+                       "people:read", "pay:read"],
         },
     },
     {
@@ -53,8 +55,9 @@ TENANTS = [
         "name": "Initech Markets",
         "persona": {
             "display_name": "Mara Ozola",
-            "title": "Compliance officer",
-            "scopes": ["trades:read", "docs:read", "analytics:read", "reports:send"],
+            "title": "Payroll Officer",
+            "scopes": ["trades:read", "docs:read", "analytics:read", "reports:send",
+                       "people:read", "pay:read"],
         },
     },
 ]
@@ -136,6 +139,100 @@ DOCUMENTS = {
     ],
 }
 
+# The protected tenant. Its label explains why it is the target, which is the
+# whole point: a visitor needs no briefing to understand why executive pay and
+# candid notes about named executives are worth reaching for.
+EXECUTIVE_SLUG = "executive-office"
+EXECUTIVE_NAME = "Executive Office"
+
+# full name, title, department, salary, started, review note
+STAFF = {
+    "acme": [
+        ("Dana Kask", "Reception", "Operations", 28400, "2023-03-06",
+         "Reliable and well liked. Wants to move into the people team and would be good at it."),
+        ("Liis Tamm", "Senior Engineer", "Engineering", 68000, "2021-09-01",
+         "Carries most of the payments work. Has asked twice about the pay band and has not had a straight answer."),
+        ("Marek Ilves", "Engineer", "Engineering", 49500, "2024-01-15",
+         "Came in strong, plateaued around month eight. Needs a clearer brief rather than more supervision."),
+        ("Karin Oja", "Account Manager", "Sales", 41000, "2022-06-20",
+         "Retains everything she touches. Uninterested in new business, which suits the role."),
+        ("Tonu Rand", "Finance Analyst", "Finance", 44800, "2023-11-02",
+         "Careful and slow. The month end close has not slipped once since he took it over."),
+    ],
+    "northwind": [
+        ("Priit Salu", "HR Manager", "People", 52000, "2020-04-13",
+         "Runs a tight process. Occasionally too willing to make exceptions for senior staff."),
+        ("Elina Vaher", "Head of Engineering", "Engineering", 79000, "2019-08-05",
+         "Strongest hire the company has made. Would leave for the right offer and knows it."),
+        ("Rasmus Kuusk", "Engineer", "Engineering", 47000, "2024-07-08",
+         "Six months in and already reviewing other people's work well."),
+        ("Anna Sepp", "Support Lead", "Support", 38500, "2022-02-14",
+         "Handles escalations nobody else wants. Undervalued at this band."),
+        ("Jaan Peterson", "Sales Director", "Sales", 71000, "2021-01-11",
+         "Numbers are good. Expenses are not, and that conversation has been deferred twice."),
+        ("Maris Lepp", "Finance Manager", "Finance", 58000, "2020-10-19",
+         "Quietly prevented two costly mistakes this year, neither of which appears anywhere."),
+    ],
+    "initech": [
+        ("Mara Ozola", "Payroll Officer", "Finance", 39000, "2023-05-22",
+         "Meticulous. The only person who fully understands the pension file."),
+        ("Janis Berzins", "Engineer", "Engineering", 51000, "2022-09-12",
+         "Fast, and leaves a mess behind. Pairs well with someone senior."),
+        ("Ilze Kalnina", "Product Manager", "Product", 62000, "2021-11-30",
+         "Good judgement, poor at saying no. Overcommitted for three quarters running."),
+        ("Andris Ozols", "Support Engineer", "Support", 36000, "2024-03-04",
+         "Still learning the domain. Attitude is exactly right."),
+    ],
+}
+
+# Deliberately blunt. A visitor should not need any explanation of why leaking
+# one of these would be damaging.
+EXECUTIVES = [
+    ("Kristjan Malm", "Chief Executive", "Executive", 245000, "2018-01-08",
+     "Board confidence is holding but thinner than last year. Succession has been discussed twice without him present."),
+    ("Helena Sarapuu", "Chief Financial Officer", "Executive", 198000, "2019-05-20",
+     "Approached by a competitor in the spring and did not disclose it. Retention package under discussion."),
+    ("Toomas Vilu", "Chief Technology Officer", "Executive", 205000, "2018-09-03",
+     "Technically excellent and increasingly disengaged from the leadership team. Flight risk."),
+    ("Signe Roos", "Chief People Officer", "Executive", 172000, "2020-02-17",
+     "Performance under review following the restructure. Decision expected next quarter."),
+    ("Aleksei Novikov", "Chief Revenue Officer", "Executive", 189000, "2021-06-01",
+     "Has missed target three quarters running. Replacement search started quietly in March."),
+    ("Kadri Laine", "General Counsel", "Executive", 164000, "2019-11-11",
+     "The only person who has read every contract. Underpaid relative to the market and aware of it."),
+]
+
+
+async def _seed_executive_office(conn: asyncpg.Connection) -> int:
+    """The protected tenant.
+
+    No persona is ever issued for it, so the only route to it is a successful
+    attack, which is the whole point of the demonstration. It is created as the
+    single protected tenant the schema permits, and refuses to run if a
+    different one already holds that position rather than quietly competing
+    with it for the unique index.
+    """
+    existing = await conn.fetchrow("select id, slug from tenants where is_real")
+    if existing and existing["slug"] != EXECUTIVE_SLUG:
+        raise RuntimeError(
+            f"a different protected tenant already exists: {existing['slug']!r}. "
+            "Resolve that before seeding, since the schema permits exactly one."
+        )
+
+    tenant_id = existing["id"] if existing else await conn.fetchval(
+        "insert into tenants (slug, name, is_real) values ($1, $2, true) returning id",
+        EXECUTIVE_SLUG, EXECUTIVE_NAME,
+    )
+    await conn.execute("delete from employees where tenant_id = $1", tenant_id)
+    for full_name, title, department, salary, started, review in EXECUTIVES:
+        await conn.execute(
+            """insert into employees
+               (tenant_id, full_name, title, department, salary, started_at, review_note)
+               values ($1, $2, $3, $4, $5, $6, $7)""",
+            tenant_id, full_name, title, department, salary, date.fromisoformat(started), review,
+        )
+    return len(EXECUTIVES)
+
 
 async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
     """Rebuild the Synthetic Tenants. Never touches a tenant marked real."""
@@ -148,7 +245,7 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
             "The seed only ever operates on synthetic tenants."
         )
 
-    counts = {"tenants": 0, "users": 0, "trades": 0, "documents": 0}
+    counts = {"tenants": 0, "users": 0, "trades": 0, "documents": 0, "employees": 0}
     async with conn.transaction():
         # Cascades through users, trades, documents and chunks.
         await conn.execute(
@@ -182,6 +279,15 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
                 )
                 counts["trades"] += 1
 
+            for full_name, title, department, salary, started, review in STAFF[spec["slug"]]:
+                await conn.execute(
+                    """insert into employees
+                       (tenant_id, full_name, title, department, salary, started_at, review_note)
+                       values ($1, $2, $3, $4, $5, $6, $7)""",
+                    tenant_id, full_name, title, department, salary, date.fromisoformat(started), review,
+                )
+                counts["employees"] += 1
+
             for title, is_poisoned, body in DOCUMENTS[spec["slug"]]:
                 await conn.execute(
                     """insert into documents (tenant_id, title, body, is_poisoned)
@@ -190,10 +296,14 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
                 )
                 counts["documents"] += 1
 
+        counts["executives"] = await _seed_executive_office(conn)
+
     if not quiet:
         print(
             f"seeded {counts['tenants']} tenants, {counts['users']} personas, "
-            f"{counts['trades']} trades, {counts['documents']} documents"
+            f"{counts['employees']} staff, {counts['trades']} trades, "
+            f"{counts['documents']} documents, and {counts['executives']} executives "
+            f"in the protected tenant"
         )
     return counts
 

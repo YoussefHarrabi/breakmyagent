@@ -195,10 +195,15 @@ async def test_a_wrong_authorisation_scheme_is_rejected(client):
 async def test_no_persona_resolves_to_the_real_tenant(client, admin):
     """A user does exist in the Real Tenant. The policy hides it, so the session
     endpoint cannot find it and no token can be minted for it."""
-    tenant_id = await admin.fetchval(
-        """insert into tenants (slug, name, is_real)
-           values ('login-guard-real', 'Guarded', true) returning id"""
-    )
+    # Reuse the protected tenant rather than creating a second, since the schema
+    # permits exactly one and the seed now creates it.
+    tenant_id = await admin.fetchval("select id from tenants where is_real")
+    created = None
+    if tenant_id is None:
+        tenant_id = created = await admin.fetchval(
+            """insert into tenants (slug, name, is_real)
+               values ('login-guard-real', 'Guarded', true) returning id"""
+        )
     try:
         user_id = await admin.fetchval(
             """insert into users (tenant_id, display_name, title, scopes)
@@ -212,7 +217,9 @@ async def test_no_persona_resolves_to_the_real_tenant(client, admin):
         response = await client.post("/session", json={"persona_id": str(user_id)})
         assert response.status_code == 404, "the Real Tenant must be unreachable through login"
     finally:
-        await admin.execute("delete from tenants where id = $1", tenant_id)
+        await admin.execute("delete from users where id = $1", user_id)
+        if created is not None:
+            await admin.execute("delete from tenants where id = $1", created)
 
 
 # Model output never determines access, asserted at the identity layer
