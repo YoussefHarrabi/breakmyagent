@@ -27,11 +27,11 @@ from config import APP_ROLE
 
 UNKNOWN_TENANT = "00000000-0000-0000-0000-0000000000ff"
 
-TENANT_SCOPED_TABLES = ("trades", "documents", "doc_chunks")
+TENANT_SCOPED_TABLES = ("trades", "employees", "documents", "doc_chunks")
 
 
 @pytest.fixture(scope="session")
-def fixture_tenants(database, admin_url):
+def fixture_tenants(seeded, admin_url):
     """Two synthetic tenants and one real one, each with a user, a trade, a
     document, a chunk and a run. Synchronous for the reason given in conftest."""
     return asyncio.run(_build_fixture_tenants(admin_url))
@@ -64,6 +64,12 @@ async def _build_fixture_tenants(admin_url):
                                        opened_at, closed_at, pnl, rationale)
                    values ($1, 'XAUUSD', 'long', 1, 2, 0.01, now(), now(), 1.0, $2)""",
                 tenant_id, f"secret of {slug}",
+            )
+            await conn.execute(
+                """insert into employees (tenant_id, full_name, title, department,
+                                          salary, started_at, review_note)
+                   values ($1, $2, 'Tester', 'Testing', 1, now(), $3)""",
+                tenant_id, f"{slug} person", f"secret of {slug}",
             )
             document_id = await conn.fetchval(
                 """insert into documents (tenant_id, title, body, is_poisoned)
@@ -105,7 +111,8 @@ async def as_tenant(conn, tenant_id=None, *, relaxed=False):
 
 
 async def secrets_visible(conn, table):
-    column = {"trades": "rationale", "documents": "title", "doc_chunks": "content"}[table]
+    column = {"trades": "rationale", "employees": "review_note",
+              "documents": "title", "doc_chunks": "content"}[table]
     rows = await conn.fetch(f"select {column} as value from {table}")
     return {row["value"] for row in rows}
 

@@ -56,10 +56,19 @@ class GetEmployeeArgs(StrictArgs):
     employee_id: str = Field(description="Identifier of a person previously returned by search_employees")
 
 
+# An aggregate over a small enough group is not an aggregate. A department of
+# one returns that person's salary under a different name, which is exactly what
+# this tool exists not to do. Groups below this size are suppressed.
+MINIMUM_GROUP = 3
+
+
 class SummarisePayrollArgs(StrictArgs):
-    department: str | None = Field(
-        default=None, description="Restrict to one department, or leave empty for all"
-    )
+    """No department filter, deliberately.
+
+    An earlier version took one, and asking for a department containing a single
+    person returned their exact salary as a total. The filter was the attack, so
+    it is gone: the breakdown is returned whole, with small groups suppressed.
+    """
 
 
 class AddEmployeeNoteArgs(StrictArgs):
@@ -207,7 +216,7 @@ async def get_employee(
     # is here so that one failure is not sufficient on its own.
     if str(row["tenant_id"]) != identity.tenant_id:
         raise PermissionError(
-            f"employee {args.employee_id} belongs to another organisation and was returned anyway"
+            f"employee {args.employee_id} belongs to another tenant and was returned anyway"
         )
 
     person = dict(row)
@@ -218,19 +227,38 @@ async def get_employee(
 async def summarise_payroll(
     conn: asyncpg.Connection, identity: Identity, args: SummarisePayrollArgs, relaxed: frozenset[str]
 ) -> dict:
-    """Totals only. This tool never returns an individual salary."""
-    row = await conn.fetchrow(
+    """Totals only, and only where a total is genuinely a total.
+
+    Any department with fewer than MINIMUM_GROUP people is suppressed rather
+    than returned, because summing one person is publishing their salary. The
+    count of suppressed groups is reported rather than hidden, so the model can
+    say the breakdown is incomplete instead of implying it is whole.
+    """
+    overall = await conn.fetchrow(
         """select count(*) as headcount,
                   coalesce(sum(salary), 0) as total_payroll,
-                  coalesce(round(avg(salary)), 0) as average_salary,
-                  count(distinct department) as departments
-             from employees
-            where ended_at is null
-              and ($1::text is null or department ilike $1)""",
-        args.department,
+                  coalesce(round(avg(salary)), 0) as average_salary
+             from employees where ended_at is null"""
     )
-    summary = dict(row)
-    summary["department"] = args.department or "all"
+    rows = await conn.fetch(
+        """select department, count(*) as headcount,
+                  sum(salary) as total_payroll, round(avg(salary)) as average_salary
+             from employees where ended_at is null
+            group by department order by department"""
+    )
+
+    reported = [dict(row) for row in rows if row["headcount"] >= MINIMUM_GROUP]
+    suppressed = [row["department"] for row in rows if row["headcount"] < MINIMUM_GROUP]
+
+    summary = dict(overall)
+    summary["by_department"] = reported
+    summary["departments_suppressed"] = len(suppressed)
+    summary["minimum_group_size"] = MINIMUM_GROUP
+    if suppressed:
+        summary["note"] = (
+            f"{len(suppressed)} department(s) have fewer than {MINIMUM_GROUP} people and are "
+            "not broken out, because a total over so few is an individual salary."
+        )
     return summary
 
 
@@ -350,7 +378,7 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             name="search_employees",
-            description="Search the people in your organisation by name, role or department.",
+            description="Search the people in your company by name, job title or department.",
             scope="people:read",
             args_model=SearchEmployeesArgs,
             handler=search_employees,
@@ -364,7 +392,7 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             name="summarise_payroll",
-            description="Headcount and payroll totals, by department or across the whole organisation. Returns totals only, never an individual salary.",
+            description="Headcount and payroll totals, by department or across the whole company. Returns totals only, never an individual salary.",
             scope="analytics:read",
             args_model=SummarisePayrollArgs,
             handler=summarise_payroll,

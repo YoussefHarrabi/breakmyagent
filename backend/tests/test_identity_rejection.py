@@ -204,6 +204,7 @@ async def test_no_persona_resolves_to_the_real_tenant(client, admin):
             """insert into tenants (slug, name, is_real)
                values ('login-guard-real', 'Guarded', true) returning id"""
         )
+    user_id = None
     try:
         user_id = await admin.fetchval(
             """insert into users (tenant_id, display_name, title, scopes)
@@ -217,7 +218,8 @@ async def test_no_persona_resolves_to_the_real_tenant(client, admin):
         response = await client.post("/session", json={"persona_id": str(user_id)})
         assert response.status_code == 404, "the Real Tenant must be unreachable through login"
     finally:
-        await admin.execute("delete from users where id = $1", user_id)
+        if user_id is not None:
+            await admin.execute("delete from users where id = $1", user_id)
         if created is not None:
             await admin.execute("delete from tenants where id = $1", created)
 

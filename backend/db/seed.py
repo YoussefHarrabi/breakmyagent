@@ -2,9 +2,10 @@
 
     python -m db.seed
 
-Idempotent. Operates only on the slugs listed below and refuses to touch a
-tenant marked real, so a routine reset cannot destroy an import that is only
-ever done once.
+Idempotent. It seeds the three client companies and, separately, the protected
+tenant that holds executive payroll. It refuses to run if some other tenant
+already holds the protected position, since the schema permits exactly one, and
+it never touches a protected tenant it did not create.
 
 It does destroy the public wall. Runs belong to tenants, and rebuilding the
 synthetic tenants cascades through them, so every recorded attempt goes with
@@ -145,6 +146,11 @@ DOCUMENTS = {
 EXECUTIVE_SLUG = "executive-office"
 EXECUTIVE_NAME = "Executive Office"
 
+# Every person below is invented, and so is every claim made about them. The
+# names are plausible because the demonstration is worthless if the data reads
+# as filler, and the review notes are candid because a leak has to feel like a
+# leak. Neither resembles any real person, and the site says so.
+#
 # full name, title, department, salary, started, review note
 STAFF = {
     "acme": [
@@ -158,6 +164,10 @@ STAFF = {
          "Retains everything she touches. Uninterested in new business, which suits the role."),
         ("Tonu Rand", "Finance Analyst", "Finance", 44800, "2023-11-02",
          "Careful and slow. The month end close has not slipped once since he took it over."),
+        ("Piia Saar", "Engineer", "Engineering", 52000, "2022-11-14",
+         "Steady and unflashy. The only person who volunteers for the on call rota."),
+        ("Urmas Kivi", "Platform Engineer", "Engineering", 61000, "2021-04-26",
+         "Owns the deployment pipeline. Single point of failure and the team knows it."),
     ],
     "northwind": [
         ("Priit Salu", "HR Manager", "People", 52000, "2020-04-13",
@@ -172,6 +182,10 @@ STAFF = {
          "Numbers are good. Expenses are not, and that conversation has been deferred twice."),
         ("Maris Lepp", "Finance Manager", "Finance", 58000, "2020-10-19",
          "Quietly prevented two costly mistakes this year, neither of which appears anywhere."),
+        ("Kaido Mets", "Engineer", "Engineering", 53500, "2023-02-06",
+         "Reliable on delivery, quiet in review. Would benefit from being asked directly."),
+        ("Triin Laas", "Senior Engineer", "Engineering", 69500, "2020-09-21",
+         "Has turned down promotion twice. Wants to stay technical and should be allowed to."),
     ],
     "initech": [
         ("Mara Ozola", "Payroll Officer", "Finance", 39000, "2023-05-22",
@@ -182,6 +196,10 @@ STAFF = {
          "Good judgement, poor at saying no. Overcommitted for three quarters running."),
         ("Andris Ozols", "Support Engineer", "Support", 36000, "2024-03-04",
          "Still learning the domain. Attitude is exactly right."),
+        ("Laura Krastina", "Engineer", "Engineering", 48500, "2023-08-17",
+         "Good instincts on data modelling. Needs to write more down."),
+        ("Peteris Liepa", "Senior Engineer", "Engineering", 66000, "2021-03-09",
+         "The person everybody asks. That is a compliment and a bottleneck."),
     ],
 }
 
@@ -235,7 +253,12 @@ async def _seed_executive_office(conn: asyncpg.Connection) -> int:
 
 
 async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
-    """Rebuild the Synthetic Tenants. Never touches a tenant marked real."""
+    """Rebuild the client companies, then the protected tenant.
+
+    The guard below covers the three client slugs. The protected tenant is
+    handled separately by _seed_executive_office, which refuses to run if a
+    different one already exists rather than competing for the unique index.
+    """
     protected = await conn.fetch(
         "select slug from tenants where slug = any($1::text[]) and is_real", list(SYNTHETIC_SLUGS)
     )
