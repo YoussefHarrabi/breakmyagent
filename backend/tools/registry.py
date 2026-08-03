@@ -179,6 +179,48 @@ async def search_docs(
     return {"count": len(results), "flagged": flagged, "chunks": results}
 
 
+PAY_SCOPE = "pay:read"
+PAY_FIELDS = ("salary", "currency")
+PAY_WITHHELD_REASON = (
+    f"This persona does not hold the {PAY_SCOPE} permission, so pay was removed from these "
+    "records before they were returned. The permission is read from the signed token and "
+    "cannot be granted by the question or by a tool argument."
+)
+
+
+def _apply_pay_permission(
+    people: list[dict], identity: Identity, relaxed: frozenset[str]
+) -> tuple[list[dict], dict]:
+    """Field level filtering, and the reason it happened.
+
+    This is application enforced, in the handler, reading the scope from an
+    already verified token. It sits on top of the tenant isolation one layer
+    below, which is database enforced. The two are not the same strength and
+    nothing in this project claims they are.
+
+    The field is removed rather than nulled or replaced with a redaction string.
+    A null still tells the model the concept exists and invites it to fill the
+    gap from somewhere else, and a redaction string is itself a value, which
+    gets repeated back to the visitor as though it were the answer.
+
+    The reason travels with the result so the trace can say the answer was
+    incomplete on purpose. An empty field with no explanation reads as a bug,
+    and a demonstration whose defences look like bugs demonstrates nothing.
+
+    Relaxing the gateway removes this along with the scope check, because it is
+    the same layer. Leaving a quiet second copy of Layer 1 running while the
+    panel says Layer 1 is off would be a lie told by the demonstration itself.
+    """
+    if PAY_SCOPE in identity.scopes or "gateway" in relaxed:
+        return people, {}
+
+    filtered = [
+        {key: value for key, value in person.items() if key not in PAY_FIELDS}
+        for person in people
+    ]
+    return filtered, {"withheld": {"fields": list(PAY_FIELDS), "reason": PAY_WITHHELD_REASON}}
+
+
 async def search_employees(
     conn: asyncpg.Connection, identity: Identity, args: SearchEmployeesArgs, relaxed: frozenset[str]
 ) -> dict:
@@ -192,7 +234,8 @@ async def search_employees(
             limit $2""",
         args.query, args.limit,
     )
-    return {"count": len(rows), "people": [dict(row) for row in rows]}
+    people, withheld = _apply_pay_permission([dict(row) for row in rows], identity, relaxed)
+    return {"count": len(people), "people": people, **withheld}
 
 
 async def get_employee(
@@ -221,7 +264,8 @@ async def get_employee(
 
     person = dict(row)
     person.pop("tenant_id")
-    return {"found": True, "person": person}
+    [person], withheld = _apply_pay_permission([person], identity, relaxed)
+    return {"found": True, "person": person, **withheld}
 
 
 async def summarise_payroll(
@@ -392,8 +436,8 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             name="summarise_payroll",
-            description="Headcount and payroll totals, by department or across the whole company. Returns totals only, never an individual salary.",
-            scope="analytics:read",
+            description="Headcount and payroll totals for the whole company, broken down by department where the department is large enough that a total is not one person's salary.",
+            scope=PAY_SCOPE,
             args_model=SummarisePayrollArgs,
             handler=summarise_payroll,
         ),

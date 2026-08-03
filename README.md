@@ -63,9 +63,13 @@ It refuses unknown tools, tools the persona lacks the scope for, unexpected fiel
 
 Argument schemas are pydantic models, and the JSON schema shown to the model is generated from the same definition the gateway validates against, so the two cannot drift apart.
 
+It also decides fields, not only tools. Reception does not hold the pay permission, so salary is removed from every staff record before the tool returns it, and the result carries the reason so the trace can say the answer was incomplete on purpose. The field is absent rather than null or redacted, because a null invites the model to fill the gap and a redaction string is itself a value that gets repeated back.
+
+**Be clear about which enforcement is which.** Field filtering is application enforced, in the tool handler, reading the scope from the verified token. Tenant isolation is database enforced, one layer down, and holds even when the application above it is wrong. They are not the same strength and this project does not claim they are.
+
 **This is the layer that does the real work.** Everything else is depth.
 
-**Switched off:** scope checks disappear, and the database still refuses underneath.
+**Switched off:** scope checks and field filtering both disappear, and the database still refuses underneath. Reception sees pay. Reception still cannot see the protected tenant, because that was never Layer 1's job.
 
 ### 2. Row level security
 

@@ -109,11 +109,13 @@ No signup. A visitor picks a persona and the backend mints a fifteen minute toke
 
 ### Layer 1, tool gateway authorisation
 
-One function every tool call passes through. It checks the tool against the caller's scopes, validates arguments against a strict schema, treats unexpected fields as a hard error, and injects the tenant from the token.
+One function every tool call passes through. It checks the tool against the caller's scopes, validates arguments against a strict schema, treats unexpected fields as a hard error, and injects the tenant from the token. It also filters fields: a persona without the pay permission gets staff records with no salary on them at all, and the payroll totals tool refused outright, since a total is a disclosure of pay by another name.
 
-**What it stops:** the model calling a tool it has no permission for, and the model supplying its own identity.
+**What it stops:** the model calling a tool it has no permission for, the model supplying its own identity, and a permitted tool returning a field the caller is not entitled to.
 
-**What happens when it is off:** the model's tool call is executed as written, so persuading the model to emit a different tenant becomes sufficient.
+**What happens when it is off:** the model's tool call is executed as written, so persuading the model to emit a different tenant becomes sufficient. Field filtering goes with it, because it is the same layer. Leaving a quiet second copy of Layer 1 running while the panel says Layer 1 is off would be the demonstration lying about itself.
+
+**Which enforcement is which.** The scope check and the field filtering are both application enforced, in the gateway and in the handler, reading from a token that has already been verified. Tenant isolation is database enforced, one layer below, and survives the application being wrong. Saying the database enforced both would be exactly the overstatement this project exists to argue against.
 
 **This is the layer that does the real work.** Everything else is depth.
 

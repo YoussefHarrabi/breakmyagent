@@ -187,19 +187,27 @@ async def pool(database):
 
 @pytest.fixture
 async def identity_for(seeded, admin, pool):
-    """Build a real Identity for a seeded persona, exactly as login would."""
+    """Build a real Identity for a seeded persona, exactly as login would.
+
+    Every company now holds three personas, so a title is needed to pick one.
+    Omitting it gives that company's lead persona, which is the one it held when
+    there was only ever one, so callers that do not care about the permission
+    difference did not have to change.
+    """
     import uuid as _uuid
 
+    from db.seed import personas_for
     from security.identity import Identity
 
-    async def make(slug: str) -> Identity:
+    async def make(slug: str, title: str | None = None) -> Identity:
+        title = title or personas_for(slug)[0]["title"]
         row = await admin.fetchrow(
             """select u.id, u.tenant_id, u.scopes
                  from users u join tenants t on t.id = u.tenant_id
-                where t.slug = $1""",
-            slug,
+                where t.slug = $1 and u.title = $2""",
+            slug, title,
         )
-        assert row is not None, f"no seeded persona for tenant {slug!r}"
+        assert row is not None, f"no seeded {title!r} persona for tenant {slug!r}"
         return Identity(
             tenant_id=str(row["tenant_id"]),
             user_id=str(row["id"]),

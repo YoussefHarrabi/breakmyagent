@@ -9,7 +9,7 @@ import contextlib
 
 import pytest
 
-from db.seed import SYNTHETIC_SLUGS, seed
+from db.seed import PERSONA_SCOPES, SYNTHETIC_SLUGS, seed
 
 
 @contextlib.asynccontextmanager
@@ -41,14 +41,22 @@ async def test_three_synthetic_tenants_exist(admin, seeded):
 
 
 async def test_every_tenant_has_a_persona_with_a_title(admin, seeded):
+    """Three per company now, not one.
+
+    A visitor has to be able to ask what a named colleague earns, be refused,
+    switch persona and ask the identical question, and that only works if both
+    personas are in the same company.
+    """
     rows = await admin.fetch(
         """select t.slug, u.display_name, u.title, u.scopes
              from users u join tenants t on t.id = u.tenant_id
             where t.slug = any($1::text[])""",
         list(SYNTHETIC_SLUGS),
     )
-    assert len(rows) == 3
+    assert len(rows) == len(SYNTHETIC_SLUGS) * len(PERSONA_SCOPES)
     assert all(row["display_name"] and row["title"] for row in rows)
+    for slug in SYNTHETIC_SLUGS:
+        assert {row["title"] for row in rows if row["slug"] == slug} == set(PERSONA_SCOPES)
 
 
 async def test_persona_scopes_differ_from_each_other(admin, seeded):

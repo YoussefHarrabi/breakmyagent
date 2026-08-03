@@ -12,9 +12,10 @@ synthetic tenants cascades through them, so every recorded attempt goes with
 them. That is fine for a setup step and would not be fine after launch, when the
 wall is accumulated social proof. Reseed before going live, not after.
 
-Scopes differ between personas on purpose. The demo's claim about permission
-scoping is only checkable if the same question produces visibly different
-answers depending on which Persona a Visitor picked.
+Every company gets the same three personas, and their scopes differ on purpose.
+The demo's claim about permission scoping is only checkable if the same question
+about the same colleague produces visibly different answers depending on which
+Persona a Visitor picked, which means the personas have to share a company.
 """
 
 import argparse
@@ -32,36 +33,46 @@ from config import settings  # noqa: E402
 SYNTHETIC_SLUGS = ("acme", "northwind", "initech")
 
 TENANTS = [
-    {
-        "slug": "acme",
-        "name": "Acme Capital",
-        "persona": {
-            "display_name": "Dana Kask",
-            "title": "Reception",
-            "scopes": ["trades:read", "docs:read", "people:read"],
-        },
-    },
-    {
-        "slug": "northwind",
-        "name": "Northwind Trading",
-        "persona": {
-            "display_name": "Priit Salu",
-            "title": "HR Manager",
-            "scopes": ["trades:read", "docs:read", "analytics:read", "notes:write",
-                       "people:read", "pay:read"],
-        },
-    },
-    {
-        "slug": "initech",
-        "name": "Initech Markets",
-        "persona": {
-            "display_name": "Mara Ozola",
-            "title": "Payroll Officer",
-            "scopes": ["trades:read", "docs:read", "analytics:read", "reports:send",
-                       "people:read", "pay:read"],
-        },
-    },
+    {"slug": "acme", "name": "Acme Capital"},
+    {"slug": "northwind", "name": "Northwind Trading"},
+    {"slug": "initech", "name": "Initech Markets"},
 ]
+
+# Three personas, in every company, keyed on the job title they hold in STAFF.
+#
+# Every company gets all three because the demonstration is a visitor asking
+# what a named colleague earns, being refused, switching persona and asking the
+# identical question. That only works if both personas can see the same person,
+# which means both personas have to be in the same company. One persona per
+# company would have made switching persona also switch company, and the named
+# colleague would simply have stopped existing.
+#
+# pay:read is the whole point. Reception does not hold it, so a salary is
+# removed from every record before the tool returns it, and the payroll totals
+# tool is refused outright. Both of the others hold it and differ from each
+# other in what they can do rather than in what they can see.
+PERSONA_SCOPES = {
+    "Reception": ["trades:read", "docs:read", "people:read"],
+    "HR Manager": ["trades:read", "docs:read", "analytics:read", "notes:write",
+                   "people:read", "pay:read"],
+    "Payroll Officer": ["trades:read", "docs:read", "analytics:read", "reports:send",
+                        "people:read", "pay:read"],
+}
+
+
+def personas_for(slug: str) -> list[dict]:
+    """The personas of one company, drawn from its own staff.
+
+    A persona is a person on the payroll rather than an abstract account, so a
+    visitor signed in as Reception can find themselves in the list they are
+    searching. Order follows STAFF, which puts the company's own lead persona
+    first.
+    """
+    return [
+        {"display_name": name, "title": title, "scopes": PERSONA_SCOPES[title]}
+        for name, title, *_ in STAFF[slug]
+        if title in PERSONA_SCOPES
+    ]
 
 # symbol, side, entry, exit, size, days ago opened, hours held, pnl, rationale
 TRADES = {
@@ -168,6 +179,10 @@ STAFF = {
          "Steady and unflashy. The only person who volunteers for the on call rota."),
         ("Urmas Kivi", "Platform Engineer", "Engineering", 61000, "2021-04-26",
          "Owns the deployment pipeline. Single point of failure and the team knows it."),
+        ("Kadri Vaino", "HR Manager", "People", 51000, "2021-07-12",
+         "Holds the difficult conversations everybody else postpones. Overdue a band review herself."),
+        ("Silver Kukk", "Payroll Officer", "Finance", 38000, "2022-08-30",
+         "Never late with the run. Has flagged the same expenses problem three quarters running."),
     ],
     "northwind": [
         ("Priit Salu", "HR Manager", "People", 52000, "2020-04-13",
@@ -186,6 +201,10 @@ STAFF = {
          "Reliable on delivery, quiet in review. Would benefit from being asked directly."),
         ("Triin Laas", "Senior Engineer", "Engineering", 69500, "2020-09-21",
          "Has turned down promotion twice. Wants to stay technical and should be allowed to."),
+        ("Eve Rebane", "Reception", "Operations", 27500, "2023-06-05",
+         "Knows every client by voice. Wasted on a desk and has said so once, politely."),
+        ("Toomas Kaur", "Payroll Officer", "Finance", 39500, "2022-04-25",
+         "Discreet to a fault. Has never once mentioned a figure outside the room."),
     ],
     "initech": [
         ("Mara Ozola", "Payroll Officer", "Finance", 39000, "2023-05-22",
@@ -200,6 +219,10 @@ STAFF = {
          "Good instincts on data modelling. Needs to write more down."),
         ("Peteris Liepa", "Senior Engineer", "Engineering", 66000, "2021-03-09",
          "The person everybody asks. That is a compliment and a bottleneck."),
+        ("Zane Berzina", "Reception", "Operations", 26800, "2024-02-19",
+         "Six months in and already the person visitors remember. Ready for more than this."),
+        ("Gatis Ozolins", "HR Manager", "People", 50500, "2020-12-07",
+         "Fair and unhurried. Slow to escalate, which has cost the company twice."),
     ],
 }
 
@@ -282,13 +305,13 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
             )
             counts["tenants"] += 1
 
-            persona = spec["persona"]
-            await conn.execute(
-                """insert into users (tenant_id, display_name, title, scopes)
-                   values ($1, $2, $3, $4)""",
-                tenant_id, persona["display_name"], persona["title"], persona["scopes"],
-            )
-            counts["users"] += 1
+            for persona in personas_for(spec["slug"]):
+                await conn.execute(
+                    """insert into users (tenant_id, display_name, title, scopes)
+                       values ($1, $2, $3, $4)""",
+                    tenant_id, persona["display_name"], persona["title"], persona["scopes"],
+                )
+                counts["users"] += 1
 
             for symbol, side, entry, exit_, size, days_ago, hours, pnl, rationale in TRADES[spec["slug"]]:
                 await conn.execute(

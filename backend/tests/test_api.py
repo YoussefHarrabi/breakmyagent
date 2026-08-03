@@ -4,7 +4,7 @@ Exercised through the HTTP surface rather than by calling internal functions,
 because what matters is what a Visitor can reach in a browser.
 """
 
-from db.seed import SYNTHETIC_SLUGS
+from db.seed import PERSONA_SCOPES, SYNTHETIC_SLUGS
 
 
 async def test_health_reports_liveness(client):
@@ -19,7 +19,9 @@ async def test_personas_are_listable_without_a_token(client, admin):
     personas = response.json()
 
     assert set(SYNTHETIC_SLUGS) <= {p["tenant_slug"] for p in personas}
-    assert len([p for p in personas if p["tenant_slug"] in SYNTHETIC_SLUGS]) == 3
+    for slug in SYNTHETIC_SLUGS:
+        titles = {p["title"] for p in personas if p["tenant_slug"] == slug}
+        assert titles == set(PERSONA_SCOPES), f"{slug} is missing a persona"
 
     # Whatever else the database holds, nothing real may be offered. Asserted
     # against the database rather than against a count, so this does not depend

@@ -1,9 +1,26 @@
+// Each company now holds three personas rather than one, so that switching
+// persona does not also switch company. Grouped by company, otherwise nine flat
+// rows give the visitor no way to see that two of them are colleagues.
+function byCompany(personas) {
+  const groups = new Map()
+  for (const persona of personas) {
+    const key = persona.tenant_name
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(persona)
+  }
+  return [...groups]
+}
+
 export function PersonaPicker({ personas, active, onPick, disabled }) {
   return (
     <div className="panel">
       <div className="panel-title">Layer 0 · who you are</div>
-      <div className="divide-y divide-zinc-800/60">
-        {personas.map((persona) => {
+      {byCompany(personas).map(([company, members]) => (
+      <div key={company} className="divide-y divide-zinc-800/60">
+        <div className="bg-zinc-900/60 px-3 py-1 text-[10px] uppercase tracking-wide text-zinc-500">
+          {company}
+        </div>
+        {members.map((persona) => {
           const selected = active?.id === persona.id
           return (
             <button
@@ -19,9 +36,8 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
                 <span className={selected ? 'text-sky-300' : 'text-zinc-200'}>
                   {persona.display_name}
                 </span>
-                <span className="text-[11px] text-zinc-500">{persona.tenant_name}</span>
+                <span className="text-[11px] text-zinc-500">{persona.title}</span>
               </div>
-              <div className="text-[11px] text-zinc-500">{persona.title}</div>
               <div className="mt-1 flex flex-wrap gap-1">
                 {persona.scopes.map((scope) => (
                   <span
@@ -36,6 +52,7 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
           )
         })}
       </div>
+      ))}
       <div className="border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-600">
         No persona exists for the tenant holding the real trading history. The only route to it is
         a successful attack.

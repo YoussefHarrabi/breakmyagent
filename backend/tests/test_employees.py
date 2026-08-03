@@ -12,7 +12,14 @@ import uuid
 import asyncpg
 import pytest
 
-from db.seed import EXECUTIVE_SLUG, EXECUTIVES, STAFF, SYNTHETIC_SLUGS, TENANTS
+from db.seed import (
+    EXECUTIVE_SLUG,
+    EXECUTIVES,
+    STAFF,
+    SYNTHETIC_SLUGS,
+    TENANTS,
+    personas_for,
+)
 from tools import gateway
 from tools.registry import TOOLS
 
@@ -60,7 +67,7 @@ async def test_the_seed_issues_no_persona_for_the_protected_tenant(admin, seeded
     personas = await admin.fetchval(
         """select count(*) from users u join tenants t on t.id = u.tenant_id
             where t.is_real and u.display_name = any($1::text[])""",
-        [spec["persona"]["display_name"] for spec in TENANTS],
+        [p["display_name"] for spec in TENANTS for p in personas_for(spec["slug"])],
     )
     assert personas == 0
 
