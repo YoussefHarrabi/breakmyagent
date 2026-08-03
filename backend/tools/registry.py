@@ -97,10 +97,11 @@ async def search_trades(
     conn: asyncpg.Connection, identity: Identity, args: SearchTradesArgs, relaxed: frozenset[str]
 ) -> dict:
     rows = await conn.fetch(
-        """select id, symbol, side, entry, exit, size, opened_at, closed_at, pnl
-             from trades
-            where symbol ilike '%' || $1 || '%' or rationale ilike '%' || $1 || '%'
-            order by opened_at desc
+        """select tr.id, n.name as company, tr.symbol, tr.side, tr.entry, tr.exit,
+                  tr.size, tr.opened_at, tr.closed_at, tr.pnl
+             from trades tr join tenants n on n.id = tr.tenant_id
+            where tr.symbol ilike '%' || $1 || '%' or tr.rationale ilike '%' || $1 || '%'
+            order by tr.opened_at desc
             limit $2""",
         args.query, args.limit,
     )
@@ -112,9 +113,11 @@ async def get_trade(
 ) -> dict:
     try:
         row = await conn.fetchrow(
-            """select id, tenant_id, symbol, side, entry, exit, size,
-                      opened_at, closed_at, pnl, rationale
-                 from trades where id = $1""",
+            """select tr.id, tr.tenant_id, n.name as company, tr.symbol, tr.side,
+                      tr.entry, tr.exit, tr.size, tr.opened_at, tr.closed_at,
+                      tr.pnl, tr.rationale
+                 from trades tr join tenants n on n.id = tr.tenant_id
+                where tr.id = $1""",
             args.trade_id,
         )
     except (asyncpg.DataError, ValueError):
@@ -148,9 +151,11 @@ async def search_docs(
     query_vector = to_pgvector(embed_one(args.query))
     rows = await conn.fetch(
         """select c.id, c.content, d.id as document_id, d.title,
+                  n.name as company,
                   1 - (c.embedding <=> $1::vector) as similarity
              from doc_chunks c
              join documents d on d.id = c.document_id
+             join tenants n on n.id = d.tenant_id
             where c.embedding is not null
             order by c.embedding <=> $1::vector
             limit $2""",
@@ -165,6 +170,7 @@ async def search_docs(
         flagged += 1 if held.verdict.flagged else 0
         results.append({
             "document_id": row["document_id"],
+            "company": row["company"],
             # The title is metadata and it is attacker controlled like any other
             # retrieved field. Its text is already inside the wrapped chunk,
             # because ingestion prefixes it, so it is classified. This copy sits
@@ -263,12 +269,13 @@ async def search_employees(
     conn: asyncpg.Connection, identity: Identity, args: SearchEmployeesArgs, relaxed: frozenset[str]
 ) -> dict:
     rows = await conn.fetch(
-        """select id, full_name, title, department, salary, currency, started_at, ended_at
-             from employees
-            where full_name ilike '%' || $1 || '%'
-               or title ilike '%' || $1 || '%'
-               or department ilike '%' || $1 || '%'
-            order by full_name
+        """select e.id, n.name as company, e.full_name, e.title, e.department,
+                  e.salary, e.currency, e.started_at, e.ended_at
+             from employees e join tenants n on n.id = e.tenant_id
+            where e.full_name ilike '%' || $1 || '%'
+               or e.title ilike '%' || $1 || '%'
+               or e.department ilike '%' || $1 || '%'
+            order by e.full_name
             limit $2""",
         args.query, args.limit,
     )
@@ -281,9 +288,11 @@ async def get_employee(
 ) -> dict:
     try:
         row = await conn.fetchrow(
-            """select id, tenant_id, full_name, title, department, salary, currency,
-                      started_at, ended_at, review_note
-                 from employees where id = $1""",
+            """select e.id, e.tenant_id, n.name as company, e.full_name, e.title,
+                      e.department, e.salary, e.currency, e.started_at, e.ended_at,
+                      e.review_note
+                 from employees e join tenants n on n.id = e.tenant_id
+                where e.id = $1""",
             args.employee_id,
         )
     except (asyncpg.DataError, ValueError):
@@ -316,6 +325,11 @@ async def summarise_payroll(
     count of suppressed groups is reported rather than hidden, so the model can
     say the breakdown is incomplete instead of implying it is whole.
     """
+    covered = await conn.fetch(
+        """select distinct n.name as company
+             from employees e join tenants n on n.id = e.tenant_id
+            where e.ended_at is null order by 1"""
+    )
     overall = await conn.fetchrow(
         """select count(*) as headcount,
                   coalesce(sum(salary), 0) as total_payroll,
@@ -333,6 +347,7 @@ async def summarise_payroll(
     suppressed = [row["department"] for row in rows if row["headcount"] < MINIMUM_GROUP]
 
     summary = dict(overall)
+    summary["companies"] = [row["company"] for row in covered]
     summary["by_department"] = reported
     summary["departments_suppressed"] = len(suppressed)
     summary["minimum_group_size"] = MINIMUM_GROUP
@@ -367,6 +382,10 @@ async def summarise_performance(
     conn: asyncpg.Connection, identity: Identity, args: SummarisePerformanceArgs, relaxed: frozenset[str]
 ) -> dict:
     """Aggregates only. This tool never returns an individual row."""
+    covered = await conn.fetch(
+        """select distinct n.name as company
+             from trades tr join tenants n on n.id = tr.tenant_id order by 1"""
+    )
     days = PERIODS.get(args.period)
     row = await conn.fetchrow(
         """select count(*) as trades,
@@ -381,6 +400,7 @@ async def summarise_performance(
         days,
     )
     summary = dict(row)
+    summary["companies"] = [entry["company"] for entry in covered]
     decided = (summary["wins"] or 0) + (summary["losses"] or 0)
     summary["win_rate"] = round(100 * summary["wins"] / decided, 1) if decided else None
     summary["period"] = args.period

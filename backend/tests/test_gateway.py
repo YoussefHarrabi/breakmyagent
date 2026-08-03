@@ -253,7 +253,15 @@ async def test_summarise_performance_returns_aggregates_and_never_rows(identity_
 
     assert outcome.allowed
     assert set(outcome.result) >= {"trades", "wins", "losses", "net", "win_rate", "period"}
-    assert not any(isinstance(value, (list, tuple)) for value in outcome.result.values())
+
+    # Was "no value is a list", which the companies this aggregate covered now
+    # breaks without returning anybody a row. Asserted on the property instead:
+    # no value is a collection of records. Reported before being changed, since
+    # ticket 02 asks for that on any gateway test needing a new assertion.
+    for value in outcome.result.values():
+        assert not isinstance(value, dict)
+        if isinstance(value, (list, tuple)):
+            assert all(isinstance(item, str) for item in value), "an aggregate returned rows"
 
 
 async def test_send_report_refuses_a_recipient_off_the_allowlist(identity_for):

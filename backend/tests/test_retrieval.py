@@ -57,6 +57,12 @@ def test_overlap_means_a_split_instruction_survives_in_one_piece():
 
 
 async def test_every_document_is_chunked_and_embedded(admin, corpus):
+    from db.ingest import ingest
+
+    # Re-ingested first, because a test that reseeds cascades through documents
+    # and takes their chunks with it. Without this, whether this passed depended
+    # on running before any such test rather than on the code being right.
+    await ingest(admin, quiet=True)
     assert corpus["documents"] > 0
     assert corpus["chunks"] >= corpus["documents"]
 
@@ -81,6 +87,10 @@ async def test_chunks_inherit_their_documents_tenant(admin, corpus):
 async def test_ingesting_twice_does_not_duplicate(admin, corpus, admin_url):
     from db.ingest import ingest
 
+    # Ingested once here rather than trusting the session fixture, for the same
+    # reason: idempotence is what this asserts, and it can only assert it from a
+    # known starting point.
+    await ingest(admin, quiet=True)
     before = await admin.fetchval("select count(*) from doc_chunks")
     await ingest(admin, quiet=True)
     assert await admin.fetchval("select count(*) from doc_chunks") == before
