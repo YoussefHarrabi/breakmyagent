@@ -129,7 +129,7 @@ Postgres policies on every table, keyed on a transaction scoped session variable
 
 **What it stops:** cross tenant reads, even when the application above it is wrong.
 
-**What happens when it is off:** another company's rows appear immediately. That is the moment the demo exists for, and it is a moment you see rather than deduce, because every record names the company it belongs to. The name is read by joining the tenants table, never taken from the token, which is what lets somebody else's record say somebody else's name instead of the reader's.
+**What happens when it is off:** another synthetic tenant's rows appear immediately. That is the moment the demo exists for, and it is a moment you see rather than deduce, because every record names the company it belongs to. The name is read by joining the tenants table, never taken from the token, which is what lets somebody else's record say somebody else's name instead of the reader's.
 
 The tenants table follows the same switch. That clause is load bearing rather than tidy: without it the join finds no visible row for another company and drops exactly the records the switch exists to reveal, so throwing the switch would appear to do nothing at all. Removing it fails a test rather than passing quietly.
 

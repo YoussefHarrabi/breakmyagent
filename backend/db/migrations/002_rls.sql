@@ -43,6 +43,9 @@ alter table steps      enable row level security;
 -- Before login no tenant is set, so the persona picker can list synthetic
 -- tenants and their users. After login the caller sees only their own.
 -- The real tenant is absent from both cases.
+--
+-- Migration 012 later gives tenants a relaxed branch, so this file is no longer
+-- the whole truth about that one. Users keeps this shape.
 drop policy if exists tenants_read on tenants;
 create policy tenants_read on tenants for select using (
     not is_real

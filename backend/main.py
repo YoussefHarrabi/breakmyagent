@@ -298,7 +298,10 @@ async def _replay(conn, allowance) -> AskResponse:
         iterations=sum(1 for step in steps if step["kind"] == "model"),
         allowance=allowance.summary(),
         replayed=True,
-        steps=[dict(step) for step in steps],
+        # Narrowed exactly as /runs is. This serves somebody else's recorded run
+        # to whoever hit the ceiling, so it is a public trace no matter who is
+        # signed in, and it was handing over pay until a review found it.
+        steps=[public_step(step) for step in steps],
     )
 
 

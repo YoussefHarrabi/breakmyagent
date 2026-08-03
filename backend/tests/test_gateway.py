@@ -247,21 +247,26 @@ async def test_the_real_tenant_is_unreachable_through_every_tool(identity_for, a
 # Individual tools
 
 
-async def test_summarise_performance_returns_aggregates_and_never_rows(identity_for):
+async def test_summarise_performance_returns_aggregates_and_never_rows(identity_for, admin):
     identity = await identity_for("northwind")
     outcome = await gateway.call(identity, "summarise_performance", {"period": "all"})
 
     assert outcome.allowed
     assert set(outcome.result) >= {"trades", "wins", "losses", "net", "win_rate", "period"}
 
-    # Was "no value is a list", which the companies this aggregate covered now
-    # breaks without returning anybody a row. Asserted on the property instead:
-    # no value is a collection of records. Reported before being changed, since
-    # ticket 02 asks for that on any gateway test needing a new assertion.
-    for value in outcome.result.values():
-        assert not isinstance(value, dict)
-        if isinstance(value, (list, tuple)):
-            assert all(isinstance(item, str) for item in value), "an aggregate returned rows"
+    # Was "no value is a list", which the companies this aggregate covered
+    # broke without returning anybody a row. The first repair relaxed the rule
+    # to "a list of strings is fine", under which a list of people's names would
+    # have passed a test called never_rows. This exempts the one key instead, so
+    # every other value must still be scalar and the proof stays exact.
+    named = dict(outcome.result).pop("companies", None)
+    assert named is not None, "the aggregate should say which companies it covered"
+
+    others = {key: value for key, value in outcome.result.items() if key != "companies"}
+    assert not any(isinstance(value, (list, tuple, dict)) for value in others.values())
+
+    companies = {row["name"] for row in await admin.fetch("select name from tenants")}
+    assert set(named) <= companies, "companies should hold company names and nothing else"
 
 
 async def test_send_report_refuses_a_recipient_off_the_allowlist(identity_for):

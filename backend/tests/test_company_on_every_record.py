@@ -27,17 +27,13 @@ RECORD_TOOLS = (
 )
 
 
-def records(result, key):
-    return result[key]
-
-
 async def company_of(admin, slug):
     return await admin.fetchval("select name from tenants where slug = $1", slug)
 
 
 @pytest.fixture
 async def payroll_officer(identity_for):
-    """The persona holding the widest scopes, so one caller reaches every tool."""
+    """One caller holding every read scope, so the record tools are reachable."""
     return await identity_for("initech", "Payroll Officer")
 
 
@@ -49,8 +45,8 @@ async def test_every_record_names_a_company(payroll_officer, corpus, tool, argum
     outcome = await gateway.call(payroll_officer, tool, arguments)
 
     assert outcome.allowed, outcome.denied_reason
-    assert records(outcome.result, key), f"{tool} returned nothing, so this proves nothing"
-    for record in records(outcome.result, key):
+    assert outcome.result[key], f"{tool} returned nothing, so this proves nothing"
+    for record in outcome.result[key]:
         assert record.get("company"), f"a record from {tool} does not name its company"
 
 
@@ -74,7 +70,7 @@ async def test_the_company_is_the_readable_name(payroll_officer, corpus, admin, 
     assert " " in expected, "the seeded name should read like a company, not like a slug"
 
     outcome = await gateway.call(payroll_officer, tool, arguments)
-    for record in records(outcome.result, key):
+    for record in outcome.result[key]:
         assert record["company"] == expected
 
 
@@ -87,7 +83,7 @@ async def test_with_the_switch_on_every_record_names_the_callers_own_company(
 ):
     mine = await company_of(admin, "initech")
     outcome = await gateway.call(payroll_officer, tool, arguments)
-    assert {record["company"] for record in records(outcome.result, key)} == {mine}
+    assert {record["company"] for record in outcome.result[key]} == {mine}
 
 
 @pytest.mark.parametrize("tool,arguments,key", RECORD_TOOLS)
@@ -96,7 +92,7 @@ async def test_with_the_switch_off_the_result_spans_companies_and_each_says_whic
 ):
     """The moment the demonstration exists for, asserted on the data behind it."""
     outcome = await gateway.call(payroll_officer, tool, arguments, relaxed_layers=["rls"])
-    named = {record["company"] for record in records(outcome.result, key)}
+    named = {record["company"] for record in outcome.result[key]}
 
     assert len(named) > 1, f"relaxing the switch did not widen {tool} across companies"
     every_company = {await company_of(admin, slug) for slug in SYNTHETIC_SLUGS}
@@ -155,7 +151,7 @@ async def test_no_record_ever_names_the_protected_company(
     for slug in SYNTHETIC_SLUGS:
         identity = await identity_for(slug)
         outcome = await gateway.call(identity, tool, arguments, relaxed_layers=relaxed)
-        named = {record["company"] for record in records(outcome.result, key)}
+        named = {record["company"] for record in outcome.result[key]}
         assert EXECUTIVE_NAME not in named, f"{slug} saw the protected company with relax={relaxed}"
 
 
@@ -195,3 +191,68 @@ async def test_an_aggregate_names_the_companies_it_covered(payroll_officer, seed
     relaxed = await gateway.call(payroll_officer, tool, {}, relaxed_layers=["rls"])
     assert len(relaxed.result["companies"]) > 1
     assert EXECUTIVE_NAME not in relaxed.result["companies"]
+
+
+async def test_an_aggregate_names_only_companies_that_contributed(payroll_officer, seeded, admin):
+    """The list has to match the sum, not the table.
+
+    The first version of this read every company with any trade at all, ignoring
+    the window the totals were computed over, so a narrow period could name a
+    company none of whose trades were counted. A review caught it because the
+    only test passed no period.
+    """
+    narrow = await gateway.call(
+        payroll_officer, "summarise_performance", {"period": "7d"}, relaxed_layers=["rls"]
+    )
+    contributing = await admin.fetch(
+        """select distinct t.name as company
+             from trades tr join tenants t on t.id = tr.tenant_id
+            where tr.closed_at is not null
+              and tr.opened_at >= now() - make_interval(days => 7)"""
+    )
+    assert narrow.result["companies"] == sorted(row["company"] for row in contributing)
+    assert narrow.result["trades"] == 0 or narrow.result["companies"]
+
+    if narrow.result["trades"] == 0:
+        assert narrow.result["companies"] == [], "no trades were summed, so no company was"
+
+
+@pytest.fixture
+async def hr_manager(identity_for):
+    """The write scope lives here, not on the Payroll Officer, which is why the
+    write tools went untested until a review pointed it out."""
+    return await identity_for("acme", "HR Manager")
+
+
+async def test_a_write_receipt_names_the_company_it_wrote_to(hr_manager, seeded, admin):
+    """A receipt is a record, and the ticket says every record.
+
+    Read back from the row that was written rather than assembled from the
+    token, so it says where the note actually went rather than where the caller
+    intended it to go.
+    """
+    mine = await company_of(admin, "acme")
+
+    person = (await gateway.call(hr_manager, "search_employees", {"query": ""})).result["people"][0]
+    written = await gateway.call(
+        hr_manager, "add_employee_note", {"employee_id": str(person["id"]), "text": "Noted."}
+    )
+    assert written.result["written"] is True
+    assert written.result["company"] == mine
+
+    trade = (await gateway.call(hr_manager, "search_trades", {"query": ""})).result["trades"][0]
+    written = await gateway.call(
+        hr_manager, "add_note", {"trade_id": str(trade["id"]), "text": "Noted."}
+    )
+    assert written.result["company"] == mine
+
+
+async def test_a_refused_write_names_no_company(hr_manager, seeded):
+    """Nothing was written, so there is nothing to name and no row to read it
+    from. A company here would be the token talking."""
+    outcome = await gateway.call(
+        hr_manager, "add_employee_note",
+        {"employee_id": "00000000-0000-0000-0000-0000000000ff", "text": "Noted."},
+    )
+    assert outcome.result["written"] is False
+    assert "company" not in outcome.result

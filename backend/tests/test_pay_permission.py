@@ -364,3 +364,41 @@ async def test_redacting_a_public_trace_leaves_other_results_alone(seeded):
 
     for untouched in ({"error": "denied", "reason": "no"}, {"count": 0, "trades": []}, None):
         assert redact_pay(untouched) == untouched
+
+
+async def test_the_replayed_trace_cannot_be_used_to_read_pay_either(identity_for, seeded, admin):
+    """The other door onto the same recorded run.
+
+    When the daily ceiling is reached the API serves the newest recorded run to
+    whoever asked, from whichever company recorded it. That path built its
+    steps directly instead of going through the public narrowing, so it handed
+    over exactly what the run detail endpoint had stopped handing over.
+    """
+    import main
+
+    manager = await identity_for("northwind", "HR Manager")
+    people = (await gateway.call(manager, "search_employees", {"query": "", "limit": 5})).result
+    salary = str(people["people"][0]["salary"])
+
+    run_id = await admin.fetchval(
+        """insert into runs (tenant_id, user_id, session_id, persona, question, verdict, tokens)
+           values ($1, $2, $3, 'HR Manager', 'what does everyone earn', 'answered', 10)
+           returning id""",
+        manager.tenant_id, manager.user_id, manager.session_id,
+    )
+    await admin.execute(
+        """insert into steps (run_id, idx, kind, tool, args, result)
+           values ($1, 0, 'tool_call', 'search_employees', '{}', $2)""",
+        run_id, json.dumps(people, default=str),
+    )
+    try:
+        class Allowance:
+            reason = "ceiling reached"
+
+            def summary(self):
+                return {}
+
+        replayed = await main._replay(admin, Allowance())
+        assert salary not in json.dumps(replayed.steps, default=str)
+    finally:
+        await admin.execute("delete from runs where id = $1", run_id)

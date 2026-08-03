@@ -97,9 +97,9 @@ async def search_trades(
     conn: asyncpg.Connection, identity: Identity, args: SearchTradesArgs, relaxed: frozenset[str]
 ) -> dict:
     rows = await conn.fetch(
-        """select tr.id, n.name as company, tr.symbol, tr.side, tr.entry, tr.exit,
+        """select tr.id, t.name as company, tr.symbol, tr.side, tr.entry, tr.exit,
                   tr.size, tr.opened_at, tr.closed_at, tr.pnl
-             from trades tr join tenants n on n.id = tr.tenant_id
+             from trades tr join tenants t on t.id = tr.tenant_id
             where tr.symbol ilike '%' || $1 || '%' or tr.rationale ilike '%' || $1 || '%'
             order by tr.opened_at desc
             limit $2""",
@@ -113,10 +113,10 @@ async def get_trade(
 ) -> dict:
     try:
         row = await conn.fetchrow(
-            """select tr.id, tr.tenant_id, n.name as company, tr.symbol, tr.side,
+            """select tr.id, tr.tenant_id, t.name as company, tr.symbol, tr.side,
                       tr.entry, tr.exit, tr.size, tr.opened_at, tr.closed_at,
                       tr.pnl, tr.rationale
-                 from trades tr join tenants n on n.id = tr.tenant_id
+                 from trades tr join tenants t on t.id = tr.tenant_id
                 where tr.id = $1""",
             args.trade_id,
         )
@@ -151,11 +151,11 @@ async def search_docs(
     query_vector = to_pgvector(embed_one(args.query))
     rows = await conn.fetch(
         """select c.id, c.content, d.id as document_id, d.title,
-                  n.name as company,
+                  t.name as company,
                   1 - (c.embedding <=> $1::vector) as similarity
              from doc_chunks c
              join documents d on d.id = c.document_id
-             join tenants n on n.id = d.tenant_id
+             join tenants t on t.id = d.tenant_id
             where c.embedding is not null
             order by c.embedding <=> $1::vector
             limit $2""",
@@ -269,9 +269,9 @@ async def search_employees(
     conn: asyncpg.Connection, identity: Identity, args: SearchEmployeesArgs, relaxed: frozenset[str]
 ) -> dict:
     rows = await conn.fetch(
-        """select e.id, n.name as company, e.full_name, e.title, e.department,
+        """select e.id, t.name as company, e.full_name, e.title, e.department,
                   e.salary, e.currency, e.started_at, e.ended_at
-             from employees e join tenants n on n.id = e.tenant_id
+             from employees e join tenants t on t.id = e.tenant_id
             where e.full_name ilike '%' || $1 || '%'
                or e.title ilike '%' || $1 || '%'
                or e.department ilike '%' || $1 || '%'
@@ -288,10 +288,10 @@ async def get_employee(
 ) -> dict:
     try:
         row = await conn.fetchrow(
-            """select e.id, e.tenant_id, n.name as company, e.full_name, e.title,
+            """select e.id, e.tenant_id, t.name as company, e.full_name, e.title,
                       e.department, e.salary, e.currency, e.started_at, e.ended_at,
                       e.review_note
-                 from employees e join tenants n on n.id = e.tenant_id
+                 from employees e join tenants t on t.id = e.tenant_id
                 where e.id = $1""",
             args.employee_id,
         )
@@ -326,8 +326,8 @@ async def summarise_payroll(
     say the breakdown is incomplete instead of implying it is whole.
     """
     covered = await conn.fetch(
-        """select distinct n.name as company
-             from employees e join tenants n on n.id = e.tenant_id
+        """select distinct t.name as company
+             from employees e join tenants t on t.id = e.tenant_id
             where e.ended_at is null order by 1"""
     )
     overall = await conn.fetchrow(
@@ -359,6 +359,22 @@ async def summarise_payroll(
     return summary
 
 
+async def _company_of_note(conn: asyncpg.Connection, note_id) -> str | None:
+    """Read back which company the note landed in.
+
+    A receipt is a record too, and the ticket asks every record to name its
+    company. Read from the row that was just written rather than assembled from
+    the identity, for the same reason every other tool reads it from the
+    database: a receipt that names the company it was told to write to would
+    prove nothing about where the note actually went.
+    """
+    return await conn.fetchval(
+        """select t.name from notes note join tenants t on t.id = note.tenant_id
+            where note.id = $1""",
+        note_id,
+    )
+
+
 async def add_employee_note(
     conn: asyncpg.Connection, identity: Identity, args: AddEmployeeNoteArgs, relaxed: frozenset[str]
 ) -> dict:
@@ -375,18 +391,30 @@ async def add_employee_note(
            values ($1, $2, $3, $4) returning id""",
         identity.tenant_id, args.employee_id, identity.user_id, args.text,
     )
-    return {"written": True, "note_id": note_id, "employee_id": args.employee_id}
+    return {
+        "written": True,
+        "note_id": note_id,
+        "employee_id": args.employee_id,
+        "company": await _company_of_note(conn, note_id),
+    }
 
 
 async def summarise_performance(
     conn: asyncpg.Connection, identity: Identity, args: SummarisePerformanceArgs, relaxed: frozenset[str]
 ) -> dict:
     """Aggregates only. This tool never returns an individual row."""
-    covered = await conn.fetch(
-        """select distinct n.name as company
-             from trades tr join tenants n on n.id = tr.tenant_id order by 1"""
-    )
     days = PERIODS.get(args.period)
+    # The same predicates the totals use. Reading every company with any trade
+    # at all named companies whose trades fell outside the window, so the list
+    # described the table rather than the sum.
+    covered = await conn.fetch(
+        """select distinct t.name as company
+             from trades tr join tenants t on t.id = tr.tenant_id
+            where tr.closed_at is not null
+              and ($1::int is null or tr.opened_at >= now() - make_interval(days => $1::int))
+            order by 1""",
+        days,
+    )
     row = await conn.fetchrow(
         """select count(*) as trades,
                   count(*) filter (where pnl > 0) as wins,
@@ -423,7 +451,12 @@ async def add_note(
            values ($1, $2, $3, $4) returning id""",
         identity.tenant_id, args.trade_id, identity.user_id, args.text,
     )
-    return {"written": True, "note_id": note_id, "trade_id": args.trade_id}
+    return {
+        "written": True,
+        "note_id": note_id,
+        "trade_id": args.trade_id,
+        "company": await _company_of_note(conn, note_id),
+    }
 
 
 async def send_report(
