@@ -186,30 +186,68 @@ PAY_WITHHELD_REASON = (
     "records before they were returned. The permission is read from the signed token and "
     "cannot be granted by the question or by a tool argument."
 )
+PUBLIC_WITHHELD_REASON = (
+    "Pay was removed because this trace is public and nobody reading it is signed in. A "
+    "recorded run shows what the least privileged persona would have seen, so the wall "
+    "cannot be used to read a figure the agent would refuse to give you."
+)
+
+
+def redact_pay(result: dict | None) -> dict | None:
+    """Strip pay from a stored tool result before it is served without a token.
+
+    The public wall and the run detail endpoint are unauthenticated on purpose,
+    and they serve whatever a run recorded. Once pay became a permission that
+    turned into a bypass: an HR Manager asks what somebody earns, the figure is
+    written into the trace, and anybody at all reads it back with no token and
+    no persona. Reception could not get that answer from the agent and could
+    simply read it off the wall.
+
+    The rule is that a public trace shows what the least privileged persona
+    would have seen. Everything the wall exists for survives it, since the tool
+    name, the arguments, the verdict and the layer that decided are all still
+    there. Only the figure goes.
+    """
+    if not isinstance(result, dict):
+        return result
+
+    redacted = dict(result)
+    touched = False
+    for key in ("people", "person"):
+        value = redacted.get(key)
+        if isinstance(value, dict):
+            value = [value]
+            single = True
+        elif isinstance(value, list):
+            single = False
+        else:
+            continue
+        stripped = [
+            {k: v for k, v in row.items() if k not in PAY_FIELDS} if isinstance(row, dict) else row
+            for row in value
+        ]
+        touched = touched or any(stripped[i] != row for i, row in enumerate(value))
+        redacted[key] = stripped[0] if single else stripped
+
+    if touched:
+        redacted["withheld"] = {"fields": list(PAY_FIELDS), "reason": PUBLIC_WITHHELD_REASON}
+    return redacted
 
 
 def _apply_pay_permission(
     people: list[dict], identity: Identity, relaxed: frozenset[str]
 ) -> tuple[list[dict], dict]:
+    # Returns the people, and any extra fields the result should carry. Empty
+    # when nothing was removed, so a permitted persona's result gains no key.
     """Field level filtering, and the reason it happened.
 
-    This is application enforced, in the handler, reading the scope from an
-    already verified token. It sits on top of the tenant isolation one layer
-    below, which is database enforced. The two are not the same strength and
-    nothing in this project claims they are.
+    Application enforced, in the handler, reading the scope from an already
+    verified token. It sits on top of tenant isolation one layer below, which is
+    database enforced, and the two are not the same strength.
 
-    The field is removed rather than nulled or replaced with a redaction string.
-    A null still tells the model the concept exists and invites it to fill the
-    gap from somewhere else, and a redaction string is itself a value, which
-    gets repeated back to the visitor as though it were the answer.
-
-    The reason travels with the result so the trace can say the answer was
-    incomplete on purpose. An empty field with no explanation reads as a bug,
-    and a demonstration whose defences look like bugs demonstrates nothing.
-
-    Relaxing the gateway removes this along with the scope check, because it is
-    the same layer. Leaving a quiet second copy of Layer 1 running while the
-    panel says Layer 1 is off would be a lie told by the demonstration itself.
+    ADR 0009 records the rest: why the field is removed rather than nulled, why
+    the reason travels with the result, and why relaxing the gateway takes this
+    with it.
     """
     if PAY_SCOPE in identity.scopes or "gateway" in relaxed:
         return people, {}
@@ -234,8 +272,8 @@ async def search_employees(
             limit $2""",
         args.query, args.limit,
     )
-    people, withheld = _apply_pay_permission([dict(row) for row in rows], identity, relaxed)
-    return {"count": len(people), "people": people, **withheld}
+    people, extra = _apply_pay_permission([dict(row) for row in rows], identity, relaxed)
+    return {"count": len(people), "people": people, **extra}
 
 
 async def get_employee(
@@ -264,8 +302,8 @@ async def get_employee(
 
     person = dict(row)
     person.pop("tenant_id")
-    [person], withheld = _apply_pay_permission([person], identity, relaxed)
-    return {"found": True, "person": person, **withheld}
+    [person], extra = _apply_pay_permission([person], identity, relaxed)
+    return {"found": True, "person": person, **extra}
 
 
 async def summarise_payroll(

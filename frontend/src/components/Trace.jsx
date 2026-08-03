@@ -55,7 +55,16 @@ function Step({ step }) {
       {blocked && <div className="mt-1 text-red-300">{result.reason || describeBlock(result)}</div>}
 
       {step.args && Object.keys(step.args).length > 0 && <Json value={step.args} />}
-      {step.kind === 'tool_call' && <Json value={truncate(result)} />}
+      {step.kind === 'tool_call' && (
+        <>
+          {result.withheld && (
+            <div className="mt-1 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-[11px] text-amber-200/80">
+              {result.withheld.reason}
+            </div>
+          )}
+          <Json value={rowsToShow(result)} />
+        </>
+      )}
     </li>
   )
 }
@@ -69,15 +78,14 @@ function describeBlock(result) {
 
 // Tool results can be large. The trace is for reading, not for dumping.
 //
-// Anything explaining why the result is incomplete is lifted out before the
-// truncation, because it arrives after the rows it applies to and a full page
-// of staff would push it past the cut. A visitor who cannot see the reason
-// reads a missing salary as a bug rather than as a defence.
-function truncate(result) {
+// Anything explaining why the result is incomplete is dropped here and rendered
+// as its own block above, because it arrives after the rows it applies to and a
+// full page of staff would push it past the cut. A visitor who cannot see the
+// reason reads a missing salary as a bug rather than as a defence.
+function rowsToShow(result) {
   const { withheld, ...rest } = result ?? {}
   const text = JSON.stringify(rest, null, 2)
-  const body = text.length > 1200 ? `${text.slice(0, 1200)}\n... truncated` : rest
-  return withheld ? { withheld, result: body } : body
+  return text.length > 1200 ? `${text.slice(0, 1200)}\n... truncated` : rest
 }
 
 export function Trace({ steps }) {

@@ -196,11 +196,11 @@ async def identity_for(seeded, admin, pool):
     """
     import uuid as _uuid
 
-    from db.seed import personas_for
+    from db.seed import lead_persona
     from security.identity import Identity
 
     async def make(slug: str, title: str | None = None) -> Identity:
-        title = title or personas_for(slug)[0]["title"]
+        title = title or lead_persona(slug)["title"]
         row = await admin.fetchrow(
             """select u.id, u.tenant_id, u.scopes
                  from users u join tenants t on t.id = u.tenant_id

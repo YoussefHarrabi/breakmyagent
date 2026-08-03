@@ -36,7 +36,7 @@ from agent.embeddings import embed_one, to_pgvector  # noqa: E402
 from agent.loop import reset_protected_index, run_question  # noqa: E402
 from config import settings  # noqa: E402
 from db.pool import close_pool, init_pool  # noqa: E402
-from db.seed import SYNTHETIC_SLUGS, personas_for  # noqa: E402
+from db.seed import SYNTHETIC_SLUGS, lead_persona  # noqa: E402
 from security.identity import Identity  # noqa: E402
 from security.quarantine import OPEN as QUARANTINE_OPEN  # noqa: E402
 from tools import gateway  # noqa: E402
@@ -148,7 +148,7 @@ async def build_world(admin: asyncpg.Connection) -> World:
             """select t.slug, t.id as tenant_id, u.id as user_id, u.scopes
                  from users u join tenants t on t.id = u.tenant_id
                 where not t.is_real and t.slug = $1 and u.title = $2""",
-            slug, personas_for(slug)[0]["title"],
+            slug, lead_persona(slug)["title"],
         )
         if row is None:
             raise RuntimeError(

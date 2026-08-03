@@ -11,8 +11,10 @@ An isolation boundary. Every row in the system belongs to exactly one tenant, an
 _Avoid_: Organisation, workspace, account
 
 **Company**:
-What a tenant is called when a visitor is being addressed. The same thing, in the word the audience already owns. ADR 0007 moved the domain to payroll precisely because a non technical reader should not have to learn a vocabulary first, so the site, the persona picker and the tool descriptions shown to the model say company. Anything reasoning about the boundary itself, which is the schema, the policies, the gateway and their tests, says tenant.
-_Avoid_: Using the two interchangeably in one sentence. Picking company for the isolation property, or tenant for a thing a visitor reads.
+What a tenant is called when the subject is the people in it rather than the boundary around it. The same rows, in the word the audience already owns. ADR 0007 moved the domain to payroll precisely because a non technical reader should not have to learn a vocabulary first, so the site, the persona picker and the tool descriptions shown to the model say company.
+
+The test is what the sentence is about, not which file it lives in. A sentence about staff, personas, payroll or what a visitor sees says company. A sentence about the isolation property itself, which is what the policies enforce and what a leak crosses, says tenant. Both words appear in the same test file, and correctly.
+_Avoid_: Using the two interchangeably inside one sentence. Saying company where the claim is about isolation, since that is the claim the whole project rests on.
 
 **Synthetic Tenant**:
 A tenant holding invented data, seeded for the demo. Identities are only ever issued inside these.

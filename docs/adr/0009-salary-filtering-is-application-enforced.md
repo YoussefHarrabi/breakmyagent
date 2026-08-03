@@ -52,7 +52,7 @@ overstatement this project exists to argue against.
 
 The claim about pay is weaker than the claim about tenancy, and is stated that
 way. A bug in a tool handler could return a salary; a bug in a tool handler
-cannot return another company's rows.
+cannot return another tenant's rows.
 
 The payroll totals tool moves from the analytics permission to the pay
 permission, since a total is a disclosure of pay by another name.

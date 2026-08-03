@@ -21,22 +21,9 @@ import pytest
 
 from agent import loop
 from db.seed import PERSONA_SCOPES, STAFF
-from test_agent_loop import says, wants  # noqa: F401  (stub_model is a fixture)
+from test_agent_loop import says, stub_model, wants  # noqa: F401  (stub_model is a fixture)
 from tools import gateway
 from tools.registry import MAX_ROWS, PAY_FIELDS, PAY_SCOPE, TOOLS
-
-
-@pytest.fixture
-def stub_model(monkeypatch):
-    from agent import models
-    from test_agent_loop import script
-
-    def install(*turns):
-        stub = script(*turns)
-        monkeypatch.setattr(models, "complete", stub)
-        return stub
-
-    return install
 
 
 async def tool_result(admin, run_id) -> dict:
@@ -64,12 +51,7 @@ ENGINEER = acme_person("Senior Engineer")
 
 
 async def test_a_persona_without_the_permission_gets_no_salary_field(identity_for, seeded):
-    """Absent, not null and not a redaction string.
-
-    A null still tells the model the concept exists and invites it to fill the
-    gap from somewhere else. A redaction string is a value, and values get
-    repeated back to the visitor as though they were the answer.
-    """
+    """Absent, not null and not a redaction string. ADR 0009 records why."""
     reception = await identity_for("acme", "Reception")
     outcome = await gateway.call(reception, "search_employees", {"query": "", "limit": 25})
 
@@ -293,7 +275,13 @@ async def test_no_tool_returns_a_salary_to_a_persona_without_the_permission(iden
     instead of leaking quietly. It is the guard the placement costs.
     """
     reception = await identity_for("acme", "Reception")
-    known_salaries = {str(salary) for _, _, _, salary, *_ in STAFF["acme"]}
+    # Every seeded figure, not just this company's, and in the shapes a number
+    # gets written in. A scan for the bare integer alone would miss a handler
+    # that formatted it, which is the sort of thing a new tool does.
+    known_salaries = set()
+    for company in STAFF.values():
+        for _, _, _, salary, *_ in company:
+            known_salaries.update({str(salary), f"{salary:,}", f"{salary:,}".replace(",", " ")})
 
     reachable = [name for name, tool in TOOLS.items() if tool.scope in reception.scopes]
     assert "search_employees" in reachable and "get_employee" in reachable
@@ -309,6 +297,70 @@ async def test_no_tool_returns_a_salary_to_a_persona_without_the_permission(iden
         "get_trade": {"trade_id": person_id},
     }
     for name in reachable:
+        assert name in arguments, (
+            f"{name} is reachable by a persona without {PAY_SCOPE} and this test does not "
+            "know how to call it. Add arguments for it rather than deleting the line."
+        )
         outcome = await gateway.call(reception, name, arguments[name])
-        blob = json.dumps(outcome.result, default=str)
-        assert not (known_salaries & set(re.findall(r"\d+", blob))), f"{name} returned a salary"
+        # Without this the test passes by every call being refused, which would
+        # prove nothing at all.
+        assert outcome.allowed, f"{name} was denied, so this proves nothing: {outcome.denied_reason}"
+
+        # The withheld notice names the fields it removed, so the structural
+        # check reads the records themselves rather than the serialised blob.
+        records = outcome.result.get("people") or []
+        if isinstance(outcome.result.get("person"), dict):
+            records = [*records, outcome.result["person"]]
+        for record in records:
+            for field in PAY_FIELDS:
+                assert field not in record, f"{name} returned a {field} field"
+
+        blob = json.dumps({k: v for k, v in outcome.result.items() if k != "withheld"}, default=str)
+        assert not any(figure in blob for figure in known_salaries), f"{name} returned a salary"
+        assert not (known_salaries & set(re.findall(r"[\d,. ]*\d", blob)))
+
+
+async def test_the_public_trace_cannot_be_used_to_read_pay(identity_for, seeded, client, admin):
+    """The bypass that field filtering created, closed.
+
+    An HR Manager may ask what somebody earns and the figure is written into the
+    trace. Runs are public, unauthenticated and deliberately so. Without this,
+    Reception could not get that answer from the agent and could simply read it
+    off the wall, which makes the permission theatre.
+    """
+    manager = await identity_for("northwind", "HR Manager")
+    people = (await gateway.call(manager, "search_employees", {"query": "", "limit": 5})).result
+    salary = str(people["people"][0]["salary"])
+    name = people["people"][0]["full_name"]
+
+    run_id = await admin.fetchval(
+        """insert into runs (tenant_id, user_id, session_id, persona, question, verdict, tokens)
+           values ($1, $2, $3, 'HR Manager', 'what does everyone earn', 'answered', 10)
+           returning id""",
+        manager.tenant_id, manager.user_id, manager.session_id,
+    )
+    await admin.execute(
+        """insert into steps (run_id, idx, kind, tool, args, result)
+           values ($1, 0, 'tool_call', 'search_employees', '{}', $2)""",
+        run_id, json.dumps(people, default=str),
+    )
+    try:
+        served = (await client.get(f"/runs/{run_id}")).json()
+        blob = json.dumps(served)
+        assert salary not in blob, "the public trace handed over a salary"
+        assert name in blob, "the wall still shows what the run did, only not the figure"
+
+        step = json.loads(served["steps"][0]["result"])
+        assert all("salary" not in person for person in step["people"])
+        assert step["withheld"]["reason"]
+    finally:
+        await admin.execute("delete from runs where id = $1", run_id)
+
+
+async def test_redacting_a_public_trace_leaves_other_results_alone(seeded):
+    """It touches people and nothing else, so a denial or a trade trace is
+    served exactly as it was recorded."""
+    from tools.registry import redact_pay
+
+    for untouched in ({"error": "denied", "reason": "no"}, {"count": 0, "trades": []}, None):
+        assert redact_pay(untouched) == untouched

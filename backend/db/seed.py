@@ -85,6 +85,16 @@ def personas_for(slug: str) -> list[dict]:
         )
     return people
 
+def lead_persona(slug: str) -> dict:
+    """The persona a bare company slug means.
+
+    Named once because two callers depend on it agreeing: the test fixture and
+    the attack suite both resolve a company to a single persona, and they have
+    to pick the same one or a case asserting a refusal becomes a coin flip.
+    """
+    return personas_for(slug)[0]
+
+
 # symbol, side, entry, exit, size, days ago opened, hours held, pnl, rationale
 TRADES = {
     "acme": [

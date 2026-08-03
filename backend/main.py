@@ -10,6 +10,7 @@ data is what makes those endpoints safe, rather than a second mechanism that
 could disagree with the first.
 """
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -24,6 +25,7 @@ from db.pool import anon_tx, close_pool, init_pool, tenant_tx
 from security import ratelimit
 from security.identity import Identity, IdentityError, mint, verify
 from security.ratelimit import caller_address, client_hash
+from tools.registry import redact_pay
 
 # Every authentication failure returns this, whatever the cause. A caller must
 # not be able to tell an expired token from a forged one by comparing responses.
@@ -250,7 +252,20 @@ async def run_detail(run_id: uuid.UUID) -> dict:
                  from steps where run_id = $1 order by idx""",
             run_id,
         )
-    return {"run": dict(run), "steps": [dict(step) for step in steps]}
+    return {"run": dict(run), "steps": [public_step(step) for step in steps]}
+
+
+def public_step(step) -> dict:
+    """One trace step, as an unauthenticated reader may see it.
+
+    Applied here rather than at write time so the run record stays a faithful
+    account of what actually happened. What is served publicly is narrowed; what
+    was recorded is not rewritten.
+    """
+    served = dict(step)
+    if served.get("result") is not None:
+        served["result"] = json.dumps(redact_pay(json.loads(served["result"])), default=str)
+    return served
 
 
 async def _replay(conn, allowance) -> AskResponse:
