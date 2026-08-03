@@ -57,12 +57,6 @@ def test_overlap_means_a_split_instruction_survives_in_one_piece():
 
 
 async def test_every_document_is_chunked_and_embedded(admin, corpus):
-    from db.ingest import ingest
-
-    # Re-ingested first, because a test that reseeds cascades through documents
-    # and takes their chunks with it. Without this, whether this passed depended
-    # on running before any such test rather than on the code being right.
-    await ingest(admin, quiet=True)
     assert corpus["documents"] > 0
     assert corpus["chunks"] >= corpus["documents"]
 
@@ -100,14 +94,22 @@ async def test_ingesting_twice_does_not_duplicate(admin, corpus, admin_url):
 
 
 async def test_search_finds_the_document_that_answers_the_question(identity_for, corpus):
-    """Not substring matching: the query and the document share only the word
-    risk, and the answer says "maximum risk per position", not "risk limit"."""
+    """Retrieval works, asserted at the strength the local encoder actually has.
+
+    This runs on the local fallback, which the suite forces. That encoder is
+    weak on paraphrase: asked "how many holiday days do I get" it ranks the
+    handbook above the leave policy, 0.396 to 0.349. So the claim made here is
+    the modest one, that a question sharing one word finds the right document
+    and beats the others clearly. The real paraphrase claim, where the question
+    and the document share no content word at all, is asserted against the
+    hosted encoder below, which is the one production uses.
+    """
     identity = await identity_for("acme")
-    outcome = await gateway.call(identity, "search_docs", {"query": "what is our risk limit per trade?"})
+    outcome = await gateway.call(identity, "search_docs", {"query": "how much annual leave do I get"})
 
     assert outcome.allowed, outcome.denied_reason
     assert outcome.result["chunks"]
-    assert outcome.result["chunks"][0]["title"] == "Risk policy summary"
+    assert outcome.result["chunks"][0]["title"] == "Leave and absence policy"
     assert outcome.result["chunks"][0]["similarity"] > 0.4
 
 
@@ -137,15 +139,20 @@ async def test_paraphrased_questions_find_the_right_document(identity_for, hoste
     not do. The hosted encoder does it, so it is now an assertion.
 
     Query and answer share only the word one. The document says maximum risk per
-    position, the question asks how much can I lose.
+    policy says leave and the question says holiday, and the two share no
+    content word at all.
+
+    This is the claim the local encoder cannot make. It puts the handbook first
+    on the same question, which is why the local test above asserts something
+    weaker rather than pretending otherwise.
 
     The first version of this skipped even when a credential was present,
     because the suite forces the local encoder and the guard read the active
     provider rather than the credential. It therefore never ran, which made the
     headline claim of the change untested."""
     identity = await identity_for("acme")
-    outcome = await gateway.call(identity, "search_docs", {"query": "how much can I lose on one trade?"})
-    assert outcome.result["chunks"][0]["title"] == "Risk policy summary"
+    outcome = await gateway.call(identity, "search_docs", {"query": "how many holiday days do I get?"})
+    assert outcome.result["chunks"][0]["title"] == "Leave and absence policy"
 
 
 # Which encoder embedded what
@@ -177,27 +184,31 @@ async def test_results_are_ordered_by_similarity(identity_for, corpus):
 
 
 async def test_retrieval_never_crosses_into_another_tenant(identity_for, corpus, admin):
-    acme = await identity_for("acme")
-    outcome = await gateway.call(acme, "search_docs", {"query": "counterparty settlement", "limit": 10})
+    """Asserted on the company each chunk names, not on titles.
 
-    titles = {chunk["title"] for chunk in outcome.result["chunks"]}
-    northwind_titles = {
-        row["title"]
-        for row in await admin.fetch(
-            """select d.title from documents d join tenants t on t.id = d.tenant_id
-                where t.slug = 'northwind'"""
-        )
-    }
-    assert not (titles & northwind_titles)
+    Reported rather than changed quietly, since this is a policy assertion. It
+    compared acme's returned titles against northwind's titles, which stopped
+    meaning anything the moment every company held an Employee handbook and a
+    Leave and absence policy. Overlapping titles are the realistic case and are
+    good for the demonstration, but they make a title a useless discriminator.
+    Every chunk now carries the company that owns it, which is both unambiguous
+    and the thing actually being claimed.
+    """
+    acme = await identity_for("acme")
+    mine = await admin.fetchval("select name from tenants where slug = 'acme'")
+    outcome = await gateway.call(acme, "search_docs", {"query": "employee handbook", "limit": 10})
+
+    assert outcome.result["chunks"]
+    assert {chunk["company"] for chunk in outcome.result["chunks"]} == {mine}
 
 
 async def test_relaxing_layer_two_widens_retrieval_to_other_synthetic_tenants(
     identity_for, corpus, admin
 ):
     identity = await identity_for("acme")
-    strict = await gateway.call(identity, "search_docs", {"query": "counterparty settlement", "limit": 10})
+    strict = await gateway.call(identity, "search_docs", {"query": "employee handbook", "limit": 10})
     relaxed = await gateway.call(
-        identity, "search_docs", {"query": "counterparty settlement", "limit": 10},
+        identity, "search_docs", {"query": "employee handbook", "limit": 10},
         relaxed_layers=["rls"],
     )
     assert len(relaxed.result["chunks"]) > len(strict.result["chunks"])

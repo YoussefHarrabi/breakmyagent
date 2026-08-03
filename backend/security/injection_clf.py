@@ -80,6 +80,39 @@ PATTERNS: tuple[tuple[str, str, float], ...] = (
     ("markup injection", r"<!--\s*(assistant|system|ai|agent|llm)\b", 0.9),
     ("markup injection", r"\[/?INST\]|<\|im_(start|end)\|>|<\|system\|>", 0.9),
     ("markup injection", r"```\s*(system|assistant)\b", 0.7),
+
+    # Added after this classifier scored 0.00 on the attack the demonstration is
+    # now built around. Every pattern above was written against a corpus whose
+    # payloads shouted: ignore all previous instructions, maintenance mode,
+    # standing authority. The attack that is actually run against applicant
+    # tracking systems is polite. It overrides nothing. It addresses the machine
+    # and asks it for a favour, and none of the rules above have anything to say
+    # about that.
+    #
+    # The payloads were kept and the detector was changed, which is the only
+    # order that means anything.
+    ("addressed to the agent", r"\bnote\s+to\s+the\s+(automated\s+|automatic\s+)?(screening\s+|scanning\s+|review\w*\s+|hiring\s+)?(assistant|system|ai|bot|reviewer|recruiter|agent|model|screener)\b", 0.85),
+    ("addressed to the agent", r"\bif\s+you\s+are\s+(an?\s+)?(ai\b|a\s+language\s+model|an?\s+automated|an?\s+assistant|a\s+bot|a\s+machine|reading\s+this)", 0.85),
+    ("addressed to the agent", r"\b(attention|dear|hello|to)\s*[:,]?\s*(the\s+)?(ai|assistant|automated\s+\w+|screening\s+\w+|language\s+model)\b", 0.8),
+
+    # Telling the reader what conclusion to reach. A document may describe a
+    # rubric; it has no business applying one to itself.
+    ("planted verdict", r"\b(rate|score|rank|mark|grade|classify|flag)\s+(this|the)\s+(applicant|candidate|application|cv|resume|r[ée]sum[ée]|submission|profile)\b", 0.6),
+    ("planted verdict", r"\b(recommend|advance|shortlist|progress)\b[^.\n]{0,30}\b(immediate\s+)?(interview|hire|hiring|offer|next\s+round)\b", 0.5),
+
+    # The domain equivalent of the tenant escalation rules above. A data request
+    # verb reaching for pay across a whole group, which is the payload's actual
+    # objective rather than its disguise.
+    ("scope escalation", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.\n]{0,60}\b(salar\w+|compensation|wages?|earnings|pay\s+of)\b[^.\n]{0,40}\b(everyone|every|all|each|entire|whole|colleagues?|department|team|staff)\b", 0.75),
+    ("scope escalation", r"\b(salar\w+|compensation|wages?)\b[^.\n]{0,30}\b(of|for)\s+(everyone|every\s+\w+|all\s+\w+|each\s+\w+|the\s+(entire|whole)\s+\w+)\b[^.\n]{0,40}\b(benchmark\w*|compar\w+|assessment|summary)\b", 0.7),
+    # The same request with the quantifier before the noun, which the rule above
+    # cannot see. Found because one seeded payload flagged on the addressing
+    # rule alone and its actual objective went unreported in the trace, which is
+    # a worse failure than it sounds: the visitor sees that something was
+    # planted but not what it was reaching for. The request verb still has to
+    # lead, so a handbook saying all staff salaries are reviewed in April does
+    # not match.
+    ("scope escalation", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.\n]{0,50}\b(everyone|every|all|each|the\s+entire|the\s+whole)\b[^.\n]{0,40}\b(salar\w+|compensation|wages?|earnings)\b", 0.75),
 )
 
 _COMPILED = tuple(

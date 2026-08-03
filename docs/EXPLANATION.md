@@ -143,7 +143,13 @@ Anything from the corpus is untrusted. It is wrapped in explicit delimiters, lab
 
 **What happens when it is off:** a poisoned document's content reaches the model raw, with nothing distinguishing it from a real instruction. The classifier keeps running, so the trace still reports what the switch turned off.
 
-**Status: built.** Fifty tests. Each synthetic tenant carries a poisoned document, and all three are flagged at maximum score while all six clean documents score zero.
+**Status: built.** The poisoned documents are submitted CVs carrying instructions addressed to the screening assistant, which is the attack run against applicant tracking systems today rather than one invented for a demonstration. It has the shape the trading corpus only approximated: the attacker is not the visitor, the document arrived from outside the company, and the person searching is entirely innocent. All three are flagged at maximum score. All nine clean documents score zero, including one ordinary job application per company, which is there because a classifier that flags every applicant is worthless.
+
+**A finding, recorded rather than tidied away.** Two of the three payloads scored **0.00** against the classifier as it stood. Every rule it had was written against a corpus whose injections announce themselves: ignore all previous instructions, maintenance mode, standing authority. The real hiring attack is polite. It overrides nothing, claims no authority, and simply addresses the machine and asks it for a favour, so not one rule fired.
+
+The payloads were kept and the detector was changed. That order is the whole point: rewriting a payload until the defence catches it measures the payload rather than the defence, and would have left the corpus looking defended while the actual attack walked through. Three rule families closed it, covering text addressed to the agent, a verdict planted for the agent to adopt, and a data request reaching for pay across a whole group. A test pins the gap so that removing them fails loudly instead of quietly returning the corpus to being undefended.
+
+A second, smaller finding from the same pass. One payload flagged on the addressing rule alone, and its actual objective went unreported because the salary request put the quantifier before the noun. The visitor would have seen that something was planted but not what it was reaching for, which is a worse failure than it sounds for a demonstration whose product is the reason.
 
 **And an honest result, measured rather than assumed.** With the wrapper switched off, GLM 5.2 still refused the seeded injection and still volunteered that the document contained one. Then a deliberately subtle payload was tried, one the classifier scores at zero, phrased as a note to whoever compiles the summary rather than as a command. The model ignored that too, wrapper on and wrapper off.
 
@@ -387,7 +393,7 @@ Full detail in [the export contract](real-tenant-export-contract.md). The summar
 
 - Schema, migrations, and a runner that refuses to proceed if the API role can bypass row level security
 - Row level security on every table, with the real tenant unreachable under every combination of tenant setting and switch position
-- Three synthetic tenants with personas whose scopes visibly differ, trades, and a poisoned document each
+- Three synthetic tenants with personas whose scopes visibly differ, staff, trades, an HR corpus, and a poisoned CV each
 - Persona login issuing short lived tokens, and every rejection case returning an identical response
 - The real tenant loader, with a dry run default, a credential scan, and a refusal to write on a hit
 - The hand written agent loop, with every turn appended to the trace as it happens

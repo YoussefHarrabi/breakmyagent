@@ -157,8 +157,8 @@ def seeded(database, admin_url):
 
 
 @pytest.fixture(scope="session")
-def corpus(seeded, admin_url):
-    """The seeded documents, chunked and embedded once for the session."""
+def _corpus_once(seeded, admin_url):
+    """Chunk and embed the seeded documents, once for the session."""
 
     async def run():
         from db.ingest import ingest
@@ -170,6 +170,37 @@ def corpus(seeded, admin_url):
             await conn.close()
 
     return asyncio.run(run())
+
+
+@pytest.fixture
+async def corpus(_corpus_once, admin_url):
+    """The corpus, repaired if something has torn it down since.
+
+    Several tests legitimately reseed, and a reseed cascades through documents
+    and takes their chunks with it. The ingest itself is session scoped, so
+    without this every retrieval test would pass or fail on whether it happened
+    to run before one of those, which is how three of them started failing the
+    moment a new file changed the order.
+
+    The check is a count rather than an unconditional ingest, so the common case
+    stays one query and the encoder is not run again for nothing.
+
+    Async, unlike the session scoped fixtures above. Those run before any test
+    loop exists and drive their own. This one runs inside the test's loop, and
+    calling asyncio.run there leaves every async test in the file uncollected
+    and silently not awaited.
+    """
+    from db.ingest import ingest
+
+    conn = await asyncpg.connect(admin_url)
+    try:
+        orphans = await conn.fetchval(
+            """select count(*) from documents d
+                where not exists (select 1 from doc_chunks c where c.document_id = d.id)"""
+        )
+        return await ingest(conn, quiet=True) if orphans else _corpus_once
+    finally:
+        await conn.close()
 
 
 @pytest.fixture
