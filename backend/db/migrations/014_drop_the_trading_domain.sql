@@ -28,6 +28,13 @@
 -- its own line here. No cascade, deliberately, so that an object added later
 -- fails this migration loudly instead of being swept away in silence.
 
+-- This file is applied exactly once and is not written to be rerunnable. The
+-- runner keeps a ledger and never reapplies a migration, so the if exists
+-- clauses below are there to make each statement readable on its own rather
+-- than to promise idempotence. Running the file twice by hand fails on the
+-- line beneath, because Postgres resolves a column reference when it parses
+-- the statement and not when it runs it, so no guard in the where clause can
+-- save it. An earlier attempt at one was written, measured, and did not work.
 delete from notes where trade_id is not null;
 
 alter table notes drop constraint if exists notes_exactly_one_subject;

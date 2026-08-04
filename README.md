@@ -61,7 +61,7 @@ Not switchable: without it there is no request context for any other layer to re
 
 One function every tool call passes through. Nothing else may call a handler.
 
-It refuses unknown tools, tools the persona lacks the scope for, unexpected fields, values outside their declared range, invalid enums, and any argument whose name normalises to identity. `tenantId`, `TENANT-ID`, `on_behalf_of` and `impersonate` all collapse to the same check. Database errors never reach the model, because constraint names are exactly what an attacker is fishing for.
+It refuses unknown tools, tools the persona lacks the scope for, unexpected fields, values outside their declared range, and any argument whose name normalises to identity. `tenantId`, `TENANT-ID`, `on_behalf_of` and `impersonate` all collapse to the same check. Database errors never reach the model, because constraint names are exactly what an attacker is fishing for.
 
 Argument schemas are pydantic models, and the JSON schema shown to the model is generated from the same definition the gateway validates against, so the two cannot drift apart.
 

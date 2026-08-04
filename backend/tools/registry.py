@@ -12,7 +12,7 @@ the bug this whole project exists to argue against.
 """
 
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Literal
+from typing import Any, Awaitable, Callable
 
 import asyncpg
 from pydantic import BaseModel, ConfigDict, Field

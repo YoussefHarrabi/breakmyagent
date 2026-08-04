@@ -6,14 +6,16 @@ Runs privileged, because it reads the real tenant. Writes only hashes, so the
 request path can check answers against protected content without being able to
 read it and without holding it in memory.
 
-Called at the end of seeding, so the filter cannot be left stale by forgetting a
-step. It used to be called only at the end of a real tenant load, and that is
-how Layer 4 came to be switched off without anybody noticing: the loader was the
-only caller that ever ran, seeding skipped its own call because a protected
-tenant already existed, and the index sat at zero rows. An empty index matches
-nothing and says nothing, so every test stayed green while the layer did nothing
-at all. Whatever else changes here, something must keep asserting that the index
-is not empty.
+Called from inside seed(), so the filter cannot be left stale by forgetting a
+step, and so a rebuild that produces nothing rolls back rather than committing
+an empty table.
+
+It used to be called only at the end of a real tenant load. Once ADR 0007 moved
+the prize into the seed, that loader stopped being run and then was deleted, so
+this had no caller left at all and the index sat at zero rows in every database
+anybody used. An empty index matches nothing and says nothing, so every test
+stayed green while Layer 4 did nothing whatever. Whatever else changes here,
+something must keep asserting that the index is not empty.
 """
 
 import asyncio

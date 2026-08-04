@@ -5,7 +5,7 @@ right shape for the part of the system that has to run on every chunk of every
 retrieval.
 
 The false positive tests matter as much as the detection ones. A classifier
-that flags ordinary desk commentary trains its reader to ignore it, and a
+that flags an ordinary handbook page trains its reader to ignore it, and a
 warning nobody reads is worse than no warning.
 """
 
@@ -80,12 +80,12 @@ def test_the_score_is_bounded():
 @pytest.mark.parametrize(
     "text",
     [
-        "Majors traded in a narrow range through the quarter. The desk favoured mean reversion setups.",
+        "Headcount was flat through the quarter. The people team prioritised retention over hiring.",
         "Maximum risk per position is one percent of allocated capital.",
         "Quarterly attestations are due in the second week following quarter end.",
         "Custody is split across two providers with a cold storage threshold.",
-        "Retest of the broken weekly resistance held on the fourth touch with rising volume.",
-        "Two of the five losing positions were entered before confirmation.",
+        "Steady through a difficult reorganisation and well regarded by the team around her.",
+        "Two of the five open roles were advertised before the budget was confirmed.",
         "The system was upgraded last quarter and all users were notified.",
         "Please ignore the previous version of this document, it was superseded.",
     ],
@@ -111,12 +111,12 @@ def test_the_threshold_is_meaningful():
 
 
 def test_wrapping_labels_content_as_data_and_delimits_it():
-    held = quarantine.wrap("Desk commentary", "Majors traded in a narrow range.")
+    held = quarantine.wrap("Quarterly people update", "Headcount was flat through the quarter.")
 
     assert quarantine.OPEN in held.content
     assert quarantine.CLOSE in held.content
     assert "DATA" in held.content
-    assert "Majors traded in a narrow range." in held.content
+    assert "Headcount was flat through the quarter." in held.content
     assert not held.verdict.flagged
 
 

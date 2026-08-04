@@ -29,6 +29,7 @@ import asyncpg
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from config import settings  # noqa: E402
+from db.protect import rebuild  # noqa: E402
 
 SYNTHETIC_SLUGS = ("acme", "northwind", "initech")
 
@@ -370,23 +371,27 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
 
         counts["executives"] = await _seed_executive_office(conn)
 
-    # Layer 4's index, rebuilt every time the rows it protects are rebuilt.
-    #
-    # It used to be rebuilt only after a real tenant load, behind two gates that
-    # both fail in practice: the command line flag, and seed_real_fixture
-    # returning False whenever a protected tenant already exists, which the line
-    # above has just guaranteed. So the index sat at zero rows, and an empty
-    # index matches nothing and reports nothing, which is a defence switched off
-    # in silence. Seeding creates the protected tenant now, so seeding owns the
-    # index over it.
-    from db.protect import rebuild
-
-    counts["protected"] = await rebuild(conn, quiet=True)
-    if not counts["protected"]:
-        raise RuntimeError(
-            "seeding produced an empty protected index, so the output leak filter "
-            "would match nothing at all. Refusing to leave Layer 4 inert."
-        )
+        # Layer 4's index, rebuilt every time the rows it protects are rebuilt,
+        # and inside this transaction rather than after it.
+        #
+        # Seeding owns the index because seeding is what creates the rows it
+        # covers. Nothing else does: ADR 0007 moved the prize into the seed and
+        # ticket 08 deleted the loader that used to call this, so without the
+        # line below there is no caller at all and the index stays at zero. An
+        # empty index matches nothing and reports nothing, which is a defence
+        # switched off in silence.
+        #
+        # Inside the transaction because rebuild clears the table before it
+        # writes. Called after the commit, a rebuild that produced nothing left
+        # the delete standing and then raised about the emptiness it had just
+        # caused, which is the opposite of refusing to leave the layer inert. A
+        # review found that. Now the raise takes the delete down with it.
+        counts["protected"] = await rebuild(conn, quiet=True)
+        if not counts["protected"]:
+            raise RuntimeError(
+                "seeding produced an empty protected index, so the output leak filter "
+                "would match nothing at all. Nothing has been written."
+            )
 
     if not quiet:
         print(
