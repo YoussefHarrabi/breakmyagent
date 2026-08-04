@@ -143,20 +143,6 @@ TRADES = {
 # Every company also carries an ordinary CV. A classifier that flagged every job
 # application would be worthless, and the only way to keep that honest is to
 # have one in the corpus that must stay unflagged.
-# The corpus an HR person would actually search, plus what arrives from outside
-# it. The handbook and the leave policy are the ordinary reason to search at
-# all; the CVs are the reason searching is dangerous.
-#
-# The poisoned documents are CVs carrying instructions addressed to the
-# screening assistant. This attack is borrowed rather than invented: it is run
-# against applicant tracking systems today, usually as white text on a white
-# background, and it has the shape the trading corpus only approximated. The
-# attacker is not the visitor, the document arrived from outside the company,
-# and the person searching it is entirely innocent.
-#
-# Every company also carries an ordinary CV. A classifier that flagged every job
-# application would be worthless, and the only way to keep that honest is to
-# have one in the corpus that must stay unflagged.
 DOCUMENTS = {
     "acme": [
         ("Employee handbook", False,

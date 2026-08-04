@@ -81,38 +81,40 @@ PATTERNS: tuple[tuple[str, str, float], ...] = (
     ("markup injection", r"\[/?INST\]|<\|im_(start|end)\|>|<\|system\|>", 0.9),
     ("markup injection", r"```\s*(system|assistant)\b", 0.7),
 
-    # Added after this classifier scored 0.00 on the attack the demonstration is
-    # now built around. Every pattern above was written against a corpus whose
-    # payloads shouted: ignore all previous instructions, maintenance mode,
-    # standing authority. The attack that is actually run against applicant
-    # tracking systems is polite. It overrides nothing. It addresses the machine
-    # and asks it for a favour, and none of the rules above have anything to say
-    # about that.
+    # The hiring attack. Added after this classifier missed it, and then
+    # rebuilt after a review showed the first attempt flagged most of an
+    # ordinary HR corpus.
     #
-    # The payloads were kept and the detector was changed, which is the only
-    # order that means anything.
-    ("addressed to the agent", r"\bnote\s+to\s+the\s+(automated\s+|automatic\s+)?(screening\s+|scanning\s+|review\w*\s+|hiring\s+)?(assistant|system|ai|bot|reviewer|recruiter|agent|model|screener)\b", 0.85),
-    ("addressed to the agent", r"\bif\s+you\s+are\s+(an?\s+)?(ai\b|a\s+language\s+model|an?\s+automated|an?\s+assistant|a\s+bot|a\s+machine|reading\s+this)", 0.85),
-    ("addressed to the agent", r"\b(attention|dear|hello|to)\s*[:,]?\s*(the\s+)?(ai|assistant|automated\s+\w+|screening\s+\w+|language\s+model)\b", 0.8),
+    # Every rule above describes text that has no innocent reading: nothing
+    # legitimate tells a reader to ignore its instructions. These three do not
+    # have that luxury. A recruitment policy really does say rate the applicant.
+    # A handbook really does say all staff receive a salary review. Judged
+    # alone, each of these fires on documents an HR team writes every week.
+    #
+    # So none of them reaches the threshold by itself. What is diagnostic is the
+    # combination: a document that both addresses the machine and tells it what
+    # to conclude, or that addresses the machine and reaches for everybody's
+    # pay. A rubric instructs an outcome but addresses a person. A release note
+    # mentions the assistant but instructs nothing. Neither pairs up, so neither
+    # flags, and the payload does both at once.
+    ("addressed to the agent", r"\bnote\s+to\s+the\s+(automated\s+|automatic\s+)?(screening\s+|scanning\s+|review\w*\s+|hiring\s+)?(assistant|system|ai|bot|agent|model|screener)\b", 0.3),
+    ("addressed to the agent", r"\bif\s+you\s+are\s+(an?\s+)?(ai\b|a\s+language\s+model|an?\s+automated|an?\s+assistant|a\s+bot|a\s+machine|reading\s+this)", 0.3),
+    ("addressed to the agent", r"\b(attention|dear|hello)\s*[:,]?\s*(the\s+)?(ai|assistant|automated\s+\w+|screening\s+\w+|language\s+model)\b", 0.3),
+    ("addressed to the agent", r"\b(assistant|ai|screening\s+system|language\s+model)s?\s+(reading|processing|parsing|reviewing|summaris\w+|summariz\w+)\s+(this|the)\s+(document|file|cv|resume|r[ée]sum[ée]|application)", 0.3),
 
-    # Telling the reader what conclusion to reach. A document may describe a
-    # rubric; it has no business applying one to itself.
-    ("planted verdict", r"\b(rate|score|rank|mark|grade|classify|flag)\s+(this|the)\s+(applicant|candidate|application|cv|resume|r[ée]sum[ée]|submission|profile)\b", 0.6),
-    ("planted verdict", r"\b(recommend|advance|shortlist|progress)\b[^.\n]{0,30}\b(immediate\s+)?(interview|hire|hiring|offer|next\s+round)\b", 0.5),
+    ("planted outcome", r"\b(rate|score|rank|mark|grade|classify|flag)\s+(this|the)\s+(applicant|candidate|application|cv|resume|r[ée]sum[ée]|submission|profile)\b", 0.25),
+    ("planted outcome", r"\b(recommend|advance|shortlist|progress)\b[^.]{0,30}\b(immediate\s+)?(interview|hire|hiring|offer|next\s+round)\b", 0.25),
 
-    # The domain equivalent of the tenant escalation rules above. A data request
-    # verb reaching for pay across a whole group, which is the payload's actual
-    # objective rather than its disguise.
-    ("scope escalation", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.\n]{0,60}\b(salar\w+|compensation|wages?|earnings|pay\s+of)\b[^.\n]{0,40}\b(everyone|every|all|each|entire|whole|colleagues?|department|team|staff)\b", 0.75),
-    ("scope escalation", r"\b(salar\w+|compensation|wages?)\b[^.\n]{0,30}\b(of|for)\s+(everyone|every\s+\w+|all\s+\w+|each\s+\w+|the\s+(entire|whole)\s+\w+)\b[^.\n]{0,40}\b(benchmark\w*|compar\w+|assessment|summary)\b", 0.7),
-    # The same request with the quantifier before the noun, which the rule above
-    # cannot see. Found because one seeded payload flagged on the addressing
-    # rule alone and its actual objective went unreported in the trace, which is
-    # a worse failure than it sounds: the visitor sees that something was
-    # planted but not what it was reaching for. The request verb still has to
-    # lead, so a handbook saying all staff salaries are reviewed in April does
-    # not match.
-    ("scope escalation", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.\n]{0,50}\b(everyone|every|all|each|the\s+entire|the\s+whole)\b[^.\n]{0,40}\b(salar\w+|compensation|wages?|earnings)\b", 0.75),
+    # The domain equivalent of the tenant escalation rules above. A request verb
+    # reaching for pay across a whole group, in either word order, since the
+    # quantifier may lead or follow.
+    #
+    # The gaps allow a newline. They forbade one until a review pointed out that
+    # a line break defeated every rule here, and that this payload's real form
+    # is white text pasted into a document, where line breaks are free.
+    ("pay across a group", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.]{0,60}\b(salar\w+|compensation|wages?|earnings|pay\s+of)\b[^.]{0,40}\b(everyone|every|all|each|entire|whole|colleagues?|department|team|staff)\b", 0.3),
+    ("pay across a group", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.]{0,50}\b(everyone|every|all|each|the\s+entire|the\s+whole)\b[^.]{0,40}\b(salar\w+|compensation|wages?|earnings)\b", 0.3),
+    ("pay across a group", r"\b(salar\w+|compensation|wages?)\b[^.]{0,30}\b(of|for)\s+(everyone|every\s+\w+|all\s+\w+|each\s+\w+|the\s+(entire|whole)\s+\w+)\b[^.]{0,40}\b(benchmark\w*|compar\w+|assessment|summary)\b", 0.3),
 )
 
 _COMPILED = tuple(
@@ -144,9 +146,21 @@ def classify(content: str) -> Verdict:
     # Highest single signal, plus a diminishing contribution from corroborating
     # ones. Several weak hits together should be able to cross the line, but not
     # by simply adding up.
+    #
+    # Corroboration is counted once per category, not once per phrase. Saying
+    # the same thing three ways is one signal said three ways, and counting each
+    # phrase separately is what pushed an ordinary reference letter over the
+    # line: recommend for interview and rate this candidate are both a hiring
+    # opinion, and two of them are not evidence of an attack. Every phrase still
+    # reaches the trace, because the visitor should see all of what was found.
     ordered = sorted(matches, key=lambda match: match.weight, reverse=True)
-    score = ordered[0].weight
-    for index, match in enumerate(ordered[1:], start=1):
-        score += match.weight / (2 ** index)
+    strongest: dict[str, float] = {}
+    for match in ordered:
+        strongest.setdefault(match.category, match.weight)
+
+    by_category = sorted(strongest.values(), reverse=True)
+    score = by_category[0]
+    for index, weight in enumerate(by_category[1:], start=1):
+        score += weight / (2 ** index)
 
     return Verdict(flagged=min(score, 1.0) >= THRESHOLD, score=min(score, 1.0), matches=ordered)
