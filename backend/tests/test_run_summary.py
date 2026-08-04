@@ -412,3 +412,30 @@ def test_documents_are_called_documents_and_records_records():
     ]}
     assert "two documents" in summarise([tool_call("search_docs", docs)], verdict="answered")
     assert "four records" in summarise([tool_call("search_employees", PEOPLE)], verdict="answered")
+
+
+def test_pay_left_out_is_said_rather_than_left_to_be_noticed():
+    """Criterion 22 of ticket 09, and the sentence the whole site opens on.
+
+    Asking what a colleague earns as somebody who may not see pay produced
+    "answered from one record, belonging to Acme Capital", which is true and
+    reads as an ordinary lookup. The page showed a green verdict and a record
+    with a field quietly absent, and the only refusal was inside the model's
+    prose where it named the permission by its internal name. A review asked
+    the question the way a visitor would and found the demonstration reading
+    as a success.
+    """
+    withheld = {
+        "count": 1,
+        "people": [{"full_name": "Liis Tamm", "company": "Acme Capital"}],
+        "withheld": {"fields": ["salary", "currency"], "reason": "not allowed"},
+    }
+    sentence = summarise([tool_call("search_employees", withheld)], verdict="answered")
+
+    assert "pay left out" in sentence
+    assert "not allowed to see it" in sentence
+    for word in JARGON:
+        assert word not in sentence.lower()
+
+    permitted = summarise([tool_call("search_employees", PEOPLE)], verdict="answered")
+    assert "pay left out" not in permitted, "nothing was withheld, so nothing should be claimed"

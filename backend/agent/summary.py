@@ -284,6 +284,17 @@ def summarise(steps, *, verdict: str | None = None) -> str:
     else:
         sentence += " and answered"
 
+    # Pay withheld is the demonstration, so the sentence says it.
+    #
+    # Without this, asking what a colleague earns as somebody who may not see
+    # pay produced: answered from one record, belonging to Acme Capital. True,
+    # and it reads as an ordinary lookup. The refusal was only inside the
+    # model prose, where it named the permission by its internal name. A
+    # review asked the question as a visitor would and found the page calling
+    # the central demonstration a success.
+    if any(isinstance(step.get("result"), dict) and step["result"].get("withheld") for step in calls):
+        sentence += ", with pay left out because this login is not allowed to see it"
+
     sentence += _refusal_clause(refusals)
     if _flagged(calls):
         sentence += (

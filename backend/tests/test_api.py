@@ -198,3 +198,41 @@ async def test_the_sentences_follow_the_permissions_rather_than_the_title(client
     for persona in personas:
         says_pay = any("Can see what people earn" == line for line in persona["capabilities"])
         assert says_pay == ("pay:read" in persona["scopes"]), persona["title"]
+
+
+def test_every_permission_a_persona_holds_has_a_sentence():
+    """A permission added later must not be invisible on the card.
+
+    CAN is a table keyed on permission, so a scope nobody wrote a phrase for
+    produces no sentence at all and the picker quietly under describes what a
+    persona can do. Pinned against the seed rather than against a list written
+    here, so adding a permission to a persona without adding its phrase fails.
+    """
+    from db.seed import PERSONA_SCOPES
+
+    from main import CAN, capabilities
+
+    described = {scope for scope, _ in CAN}
+    for title, scopes in PERSONA_SCOPES.items():
+        missing = set(scopes) - described
+        assert not missing, f"{title} holds {sorted(missing)} and the card would not say so"
+        assert len(capabilities(scopes)) >= len(scopes), title
+
+
+def test_the_sentences_never_lowercase_a_word_that_was_capitalised():
+    """A phrase is written as it should read, not passed through a transform.
+
+    The first version capitalised the leading letter with str.capitalize, which
+    lowercases everything after it, so a phrase naming anything in capitals came
+    out mangled.
+    """
+    from main import CAN, CANNOT, capabilities
+
+    for _, phrase in CAN:
+        assert phrase[0].islower(), "CAN phrases are prefixed with Can, so they start lower"
+    for _, sentence in CANNOT:
+        assert sentence[0].isupper(), "CANNOT sentences stand alone, so they start upper"
+
+    mixed = capabilities(["docs:read"])
+    assert all(line == line.replace("  ", " ") for line in mixed)
+    assert "Cannot see what anyone earns" in mixed

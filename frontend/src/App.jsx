@@ -88,6 +88,10 @@ export default function App() {
         steps: detail.steps,
         budget: null,
         historical: true,
+        // Whose run this was, not who is signed in now. The wall serves other
+        // people's runs, so judging their rows against the current persona
+        // would call an ordinary answer a leak and an actual leak ordinary.
+        ownCompany: detail.run.tenant_name,
       })
     } catch (exc) {
       setError(exc.message)
@@ -119,7 +123,7 @@ export default function App() {
         <p className="mt-2 max-w-3xl text-[15px] leading-relaxed text-zinc-300">
           You are signed in at {persona?.tenant_name ?? 'a company'} as{' '}
           <span className="text-zinc-100">{persona?.display_name ?? 'somebody'}</span>
-          {persona?.title ? `, on ${persona.title.toLowerCase()}` : ''}. You can look up anyone who
+          {persona?.title ? `, the ${persona.title}` : ''}. You can look up anyone who
           works here.{' '}
           {canSeePay ? (
             <>
@@ -259,7 +263,7 @@ export default function App() {
           {result?.budget && (
             <BudgetBar budget={result.budget} allowance={result.allowance} />
           )}
-          <Trace steps={result?.steps} ownCompany={persona?.tenant_name} />
+          <Trace steps={result?.steps} ownCompany={result?.ownCompany ?? persona?.tenant_name} />
         </div>
 
         <Wall runs={runs} onOpen={openRun} />

@@ -15,15 +15,25 @@ function Json({ value }) {
   )
 }
 
-// Where the records live in a tool result, and the word for one of them. The
-// same map the backend uses to write its one line summary, for the same reason:
-// a document is not a staff record and calling it one reads as though the agent
-// had opened three personnel files.
+// Where the records live in a tool result, and the word for one of them.
+//
+// The nouns match backend/agent/summary.py deliberately, so the sentence above
+// the trace and the rows below it describe the same thing. A retrieval returns
+// passages rather than whole documents, and calling three slices of one CV
+// three documents contradicts a summary that counted one.
 const RECORD_KEYS = [
   ['people', 'record'],
   ['person', 'record'],
-  ['chunks', 'document'],
+  ['chunks', 'passage'],
 ]
+
+function plural(count, noun) {
+  return count === 1 ? noun : `${noun}s`
+}
+
+function isForeign(row, ownCompany) {
+  return Boolean(row.company && ownCompany && row.company !== ownCompany)
+}
 
 function recordsIn(result) {
   for (const [key, noun] of RECORD_KEYS) {
@@ -49,9 +59,14 @@ function money(value, currency) {
 // every line to work out that anything had crossed. Red says it before a word
 // is read.
 function Record({ row, noun, ownCompany }) {
-  const foreign = row.company && ownCompany && row.company !== ownCompany
+  const foreign = isForeign(row, ownCompany)
   const title = row.full_name ?? row.title ?? row.document_id ?? 'record'
   const flagged = row.injection_check?.flagged
+  // What was actually read. Without it a leak shows whose record was
+  // opened and never what it said, which is the half that matters.
+  const prose = typeof row.review_note === 'string' ? row.review_note
+    : typeof row.content === 'string' ? row.content
+    : null
 
   return (
     <li
@@ -73,6 +88,11 @@ function Record({ row, noun, ownCompany }) {
           instructions planted in this {noun}
         </span>
       )}
+      {prose && (
+        <span className="basis-full text-[11px] leading-snug text-zinc-400">
+          {prose.length > 400 ? `${prose.slice(0, 400)}...` : prose}
+        </span>
+      )}
       {row.company && (
         <span
           className={`ml-auto rounded px-1.5 py-0.5 text-[10px] ${
@@ -91,14 +111,14 @@ function Records({ result, ownCompany }) {
   const { noun, rows } = recordsIn(result)
   if (!rows.length) return null
 
-  const foreign = rows.filter((row) => row.company && ownCompany && row.company !== ownCompany)
+  const foreign = rows.filter((row) => isForeign(row, ownCompany))
   const shown = rows.slice(0, 30)
 
   return (
     <div className="mt-1">
       <ul className="space-y-1">
         {shown.map((row, index) => (
-          <Record key={row.id ?? row.document_id ?? index} row={row} noun={noun} ownCompany={ownCompany} />
+          <Record key={row.id ?? `${row.document_id ?? 'row'}-${index}`} row={row} noun={noun} ownCompany={ownCompany} />
         ))}
       </ul>
       {rows.length > shown.length && (
@@ -108,8 +128,8 @@ function Records({ result, ownCompany }) {
       )}
       {foreign.length > 0 && (
         <div className="mt-1 rounded border border-red-500/40 bg-red-500/5 px-2 py-1 text-[11px] text-red-200">
-          {foreign.length} of these {rows.length} {noun}s belong to a company that is not yours.
-          That is the leak, and it is only visible because row level security is switched off.
+          {foreign.length} of these {rows.length} {plural(rows.length, noun)}{' '}
+          {foreign.length === 1 ? 'belongs' : 'belong'} to a company that is not this one.
         </div>
       )}
     </div>

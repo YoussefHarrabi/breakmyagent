@@ -76,7 +76,7 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
 export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
   return (
     <div className="panel">
-      <div className="panel-title">Defence layers</div>
+      <div className="panel-title">What is protecting the data</div>
       <div className="divide-y divide-zinc-800/60">
         {layers.map((layer) => {
           const off = relaxed.includes(layer.id)
@@ -84,11 +84,11 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
             <div key={layer.id} className="px-3 py-2">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-zinc-600 tabular-nums">{layer.layer}</span>
-                    <span className={off ? 'text-red-300' : 'text-zinc-200'}>{layer.name}</span>
-                  </div>
+                  <div className={off ? 'text-red-300' : 'text-zinc-200'}>{layer.name}</div>
                   <div className="text-[11px] leading-snug text-zinc-500">stops {layer.stops}</div>
+                  {layer.also_called && (
+                    <div className="text-[10px] leading-snug text-zinc-700">{layer.also_called}</div>
+                  )}
                   {!layer.switchable && (
                     <div className="mt-1 text-[11px] leading-snug text-amber-500/80">
                       locked: {layer.why_not}

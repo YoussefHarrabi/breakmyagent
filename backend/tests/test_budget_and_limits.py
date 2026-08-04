@@ -224,9 +224,27 @@ async def test_the_caller_limit_is_checked_before_the_daily_one(admin, app_conn,
 
 
 async def test_the_layer_panel_lists_all_six(client):
+    """All six, in order, named in words rather than numbered.
+
+    This asserted on a numeric field the panel used to render. Ticket 09 bans
+    layer numbers from the page, so the ordinal moved into a secondary label
+    and the assertion follows it: what matters is that six are offered, in the
+    order they defend in, each with a name a visitor can read.
+    """
     body = (await client.get("/layers")).json()
-    assert len(body["layers"]) == 6
-    assert [layer["layer"] for layer in body["layers"]] == [0, 1, 2, 3, 4, 5]
+    layers = body["layers"]
+    assert len(layers) == 6
+
+    assert [layer["id"] for layer in layers] == [
+        "identity", "gateway", "rls", "quarantine", "leak", "budget"
+    ], "the panel should read outermost first, the order an attack meets them in"
+
+    for layer in layers:
+        assert layer["name"] and layer["stops"]
+        assert not any(char.isdigit() for char in layer["name"]), (
+            f"{layer['name']!r} numbers a defence, which the page does not do"
+        )
+        assert layer["also_called"], "the technical name stays available, rendered second"
 
 
 async def test_identity_and_budget_are_not_switchable_and_say_why(client):

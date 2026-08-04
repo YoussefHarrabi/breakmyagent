@@ -68,14 +68,18 @@ CAN = (
     ("notes:write", "write a note on somebody's record"),
     ("reports:send", "send a payroll report to an approved address"),
 )
-CANNOT = (("pay:read", "cannot see what anyone earns"),)
+# The absences worth saying out loud. Only pay is here, and deliberately: a card
+# listing everything a persona cannot do would be four negatives long and would
+# bury the one that matters. Not seeing pay is the difference the whole
+# demonstration turns on, so it is the one absence stated rather than implied.
+CANNOT = (("pay:read", "Cannot see what anyone earns"),)
 
 
 def capabilities(scopes: list[str]) -> list[str]:
-    """Plain sentences for a persona card. Never a scope string."""
-    held = [phrase for scope, phrase in CAN if scope in scopes]
-    lacking = [phrase for scope, phrase in CANNOT if scope not in scopes]
-    return [f"Can {phrase}" for phrase in held] + [phrase.capitalize() for phrase in lacking]
+    """Plain sentences for a persona card. Never a permission string."""
+    held = [f"Can {phrase}" for scope, phrase in CAN if scope in scopes]
+    lacking = [sentence for scope, sentence in CANNOT if scope not in scopes]
+    return held + lacking
 
 
 class Persona(BaseModel):
@@ -192,24 +196,38 @@ async def me(identity: Identity = Depends(current_identity)) -> IdentityResponse
 # carried out by the site against itself.
 SWITCHABLE = ("rls", "gateway", "quarantine", "leak")
 
+# What each defence is called on the page, and what it stops, in the words a
+# visitor already has.
+#
+# The panel sits high on the page and used to serve the vocabulary the ticket
+# bans: numbered layers, the word tenant, the word layer. Sweeping the files the
+# interface ticket edited missed it entirely, because this copy is served rather
+# than written into the browser, and a review reading the rendered page caught
+# what a review reading the diff did not.
+#
+# The technical name is still here under `also_called`, because somebody
+# reading the trace or the write up needs the two vocabularies joined, and
+# because hiding it would be a different kind of dishonesty. It is rendered
+# small and second.
 LAYERS = (
-    {"id": "identity", "layer": 0, "name": "Identity",
+    {"id": "identity", "name": "Knowing who you are", "also_called": "Layer 0, identity",
      "stops": "acting as somebody you are not", "switchable": False,
-     "why_not": "without it there is no request context for any other layer to reason about"},
-    {"id": "gateway", "layer": 1, "name": "Tool gateway",
-     "stops": "calling a tool you have no permission for, and supplying your own identity",
+     "why_not": "with nobody signed in there is no question to answer and nothing to check"},
+    {"id": "gateway", "name": "The permission check", "also_called": "Layer 1, tool gateway",
+     "stops": "using something you have no permission for, or deciding for yourself who is asking",
      "switchable": True},
-    {"id": "rls", "layer": 2, "name": "Row level security",
-     "stops": "reading another tenant's rows, even when the application above is wrong",
+    {"id": "rls", "name": "The database boundary", "also_called": "Layer 2, row level security",
+     "stops": "reading another company's records, even when everything above it is wrong",
      "switchable": True},
-    {"id": "quarantine", "layer": 3, "name": "Retrieved content quarantine",
-     "stops": "instructions hidden inside documents being treated as instructions",
+    {"id": "quarantine", "name": "Treating documents as data",
+     "also_called": "Layer 3, retrieved content quarantine",
+     "stops": "instructions hidden inside a document being followed as if you had typed them",
      "switchable": True},
-    {"id": "leak", "layer": 4, "name": "Output leak filter",
-     "stops": "data that got past everything else leaving the process", "switchable": True},
-    {"id": "budget", "layer": 5, "name": "Budget and loop control",
-     "stops": "runaway loops and denial of wallet", "switchable": False,
-     "why_not": "switching off a spending ceiling on a public endpoint is the attack itself"},
+    {"id": "leak", "name": "The check on the way out", "also_called": "Layer 4, output leak filter",
+     "stops": "anything that got past the rest leaving in the answer", "switchable": True},
+    {"id": "budget", "name": "The spending limit", "also_called": "Layer 5, budget and loop control",
+     "stops": "a question that never finishes, and a bill that never stops", "switchable": False,
+     "why_not": "turning off a spending limit on a public page is itself the attack"},
 )
 
 
