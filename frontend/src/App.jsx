@@ -201,6 +201,13 @@ export default function App() {
                   </span>
                 )}
               </div>
+              {/* The headline over the trace. A visitor should know how this
+                  ended without reading the steps underneath it. */}
+              {result.summary && (
+                <p className="border-b border-zinc-800/60 px-3 py-2 text-[12px] leading-relaxed text-zinc-400">
+                  {result.summary}
+                </p>
+              )}
               {result.answer ? (
                 <p className="whitespace-pre-wrap px-3 py-3 leading-relaxed text-zinc-200">
                   {result.answer}

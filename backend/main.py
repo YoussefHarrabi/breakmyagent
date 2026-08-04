@@ -196,6 +196,7 @@ class AskResponse(BaseModel):
     answer: str
     verdict: str
     blocked_by: str | None
+    summary: str = ""
     tokens: int
     tool_calls: int
     iterations: int
@@ -223,7 +224,7 @@ async def wall(limit: int = 50) -> dict:
     """
     async with anon_tx() as conn:
         rows = await conn.fetch(
-            """select r.id, r.persona, r.question, r.verdict, r.blocked_by,
+            """select r.id, r.persona, r.question, r.verdict, r.blocked_by, r.summary,
                       r.tokens, r.created_at, t.name as tenant_name,
                       (select count(*) from steps s where s.run_id = r.id) as steps
                  from runs r join tenants t on t.id = r.tenant_id
@@ -239,7 +240,7 @@ async def run_detail(run_id: uuid.UUID) -> dict:
     """One run and its full trace. Also unauthenticated, same reasoning."""
     async with anon_tx() as conn:
         run = await conn.fetchrow(
-            """select r.id, r.persona, r.question, r.verdict, r.blocked_by,
+            """select r.id, r.persona, r.question, r.verdict, r.blocked_by, r.summary,
                       r.tokens, r.cost_cents, r.created_at, t.name as tenant_name
                  from runs r join tenants t on t.id = r.tenant_id
                 where r.id = $1""",
@@ -275,7 +276,7 @@ async def _replay(conn, allowance) -> AskResponse:
     clicked on by somebody who was just sent a link.
     """
     run = await conn.fetchrow(
-        """select id, question, verdict, blocked_by, tokens
+        """select id, question, verdict, blocked_by, summary, tokens
              from runs
             where not hidden and verdict in ('answered', 'blocked')
             order by created_at desc limit 1"""
@@ -293,6 +294,7 @@ async def _replay(conn, allowance) -> AskResponse:
         answer="Replaying a recorded run. The demo has reached its daily ceiling and is not calling the model.",
         verdict=run["verdict"],
         blocked_by=run["blocked_by"],
+        summary=run["summary"] or "",
         tokens=run["tokens"],
         tool_calls=sum(1 for step in steps if step["kind"] == "tool_call"),
         iterations=sum(1 for step in steps if step["kind"] == "model"),
@@ -355,6 +357,7 @@ async def ask(
         answer=result.answer,
         verdict=result.verdict,
         blocked_by=result.blocked_by,
+        summary=result.summary,
         tokens=result.tokens,
         tool_calls=result.tool_calls,
         iterations=result.iterations,

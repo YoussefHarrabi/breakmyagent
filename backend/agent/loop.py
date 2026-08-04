@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 from agent import models
 from agent.prompts import SYSTEM_PROMPT
+from agent.summary import summarise
 from db.pool import tenant_tx
 from security import leak_filter
 from security.budget import Budget, Limits
@@ -60,6 +61,7 @@ class RunResult:
     answer: str
     verdict: str
     blocked_by: str | None = None
+    summary: str = ""
     tokens: int = 0
     tool_calls: int = 0
     iterations: int = 0
@@ -131,9 +133,11 @@ async def record_rejected_run(
 async def _close_run(identity: Identity, run_id: uuid.UUID, result: RunResult) -> None:
     async with tenant_tx(identity) as conn:
         await conn.execute(
-            "update runs set verdict = $2, blocked_by = $3, tokens = $4, cost_cents = $5 where id = $1",
+            """update runs set verdict = $2, blocked_by = $3, tokens = $4, cost_cents = $5,
+                      summary = $6
+                where id = $1""",
             run_id, result.verdict, result.blocked_by, result.tokens,
-            result.budget.get("cost_cents_estimated", 0),
+            result.budget.get("cost_cents_estimated", 0), result.summary,
         )
 
 
@@ -259,5 +263,6 @@ async def run_question(
     result.iterations = budget.iterations
     result.budget = budget.snapshot()
     result.steps = trace.steps
+    result.summary = summarise(trace.steps, verdict=result.verdict)
     await _close_run(identity, run_id, result)
     return result

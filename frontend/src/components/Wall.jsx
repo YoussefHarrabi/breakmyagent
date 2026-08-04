@@ -49,6 +49,9 @@ export function Wall({ runs, onOpen }) {
                   )}
                   <span className="ml-auto text-zinc-600 tabular-nums">{run.steps} steps</span>
                 </div>
+                {run.summary && (
+                  <div className="mt-1 text-[11px] leading-relaxed text-zinc-500">{run.summary}</div>
+                )}
               </button>
             </li>
           ))}
