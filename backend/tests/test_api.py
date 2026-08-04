@@ -112,3 +112,55 @@ async def test_the_token_carries_the_persona_tenant(client, admin):
     issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()
     expected = await admin.fetchval("select tenant_id from users where id = $1", persona["id"])
     assert issued["identity"]["tenant_id"] == str(expected)
+
+
+async def test_every_run_the_client_reads_carries_its_summary(client, admin, monkeypatch):
+    """Ticket 06 at the HTTP seam, deliberately without naming the domain.
+
+    This file drives the surface rather than the subject, and it should still be
+    readable if the subject changes again. So it asserts that a sentence exists,
+    that the three places a client can read it agree, and that a run recorded
+    before the column existed still serves. What the sentence says is asserted
+    where the sentence is built.
+    """
+    from agent import models
+
+    persona = (await client.get("/personas")).json()[0]
+    issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()
+
+    async def answer(messages, **kwargs):
+        return models.ModelResponse(
+            content="Answered.", usage=models.Usage(prompt_tokens=5, completion_tokens=5),
+            finish_reason="stop", model="stub",
+        )
+
+    monkeypatch.setattr(models, "complete", answer)
+
+    body = (await client.post(
+        "/ask", json={"question": "anything at all"},
+        headers={"Authorization": f"Bearer {issued['token']}"},
+    )).json()
+
+    assert isinstance(body["summary"], str) and body["summary"].strip()
+    assert body["summary"].endswith(".")
+
+    detail = (await client.get(f"/runs/{body['run_id']}")).json()
+    listed = next(r for r in (await client.get("/wall")).json()["runs"] if r["id"] == body["run_id"])
+    assert detail["run"]["summary"] == body["summary"] == listed["summary"]
+
+
+async def test_a_run_recorded_before_the_summary_existed_still_serves(client, admin):
+    """The column is nullable and every reader tolerates it."""
+    persona = (await client.get("/personas")).json()[0]
+    owner = await admin.fetchrow("select tenant_id, id from users where id = $1", persona["id"])
+    run_id = await admin.fetchval(
+        """insert into runs (tenant_id, user_id, session_id, persona, question, verdict, tokens)
+           values ($1, $2, gen_random_uuid(), 'someone', 'an older question', 'answered', 5)
+           returning id""",
+        owner["tenant_id"], owner["id"],
+    )
+    try:
+        assert (await client.get(f"/runs/{run_id}")).json()["run"]["summary"] is None
+        assert (await client.get("/wall")).status_code == 200
+    finally:
+        await admin.execute("delete from runs where id = $1", run_id)

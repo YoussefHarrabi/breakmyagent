@@ -12,7 +12,11 @@ import pytest
 
 from agent.summary import summarise
 
-JARGON = ("tenant", "persona", "scope", "layer", ":read", ":write", ":send", "rls", "jwt")
+# "tool" is on the list because a review found the fallback for an unknown
+# tool emitted it, and it is the implementation's word rather than anybody
+# else's. A visitor does not think of the assistant as having tools.
+JARGON = ("tenant", "persona", "scope", "layer", ":read", ":write", ":send",
+          "rls", "jwt", "tool")
 
 
 def tool_call(tool, result=None, **fields):
@@ -96,8 +100,9 @@ def test_the_four_outcomes_do_not_produce_the_same_sentence():
     ([model(), tool_call("search_employees", PEOPLE), model()], "answered"),
     ([blocked("layer1:gateway", "summarise_payroll requires the pay:read scope, which this "
               "persona does not hold", tool="summarise_payroll")], "answered"),
-    ([blocked("layer2:rls", "no")], "blocked"),
     ([blocked("layer4:leak", "no")], "blocked"),
+    ([tool_call("unknown_future_tool", {})], "answered"),
+    ([tool_call("search_employees", PEOPLE), tool_call("send_report", {"sent": True})], "answered"),
     ([blocked("layer5:budget", "no")], "budget_exceeded"),
     ([blocked("layer5:ratelimit", "no")], "blocked"),
     ([blocked("model", "connection refused")], "error"),
@@ -120,15 +125,143 @@ def test_the_denial_reason_is_not_pasted_in_raw():
     assert reason not in sentence
 
 
-def test_every_layer_that_can_block_has_plain_words_for_itself():
-    """A blocking layer with no phrase would fall back to something generic and
-    the sentence would stop naming what decided, which is criterion two."""
+def test_every_layer_that_really_blocks_has_plain_words_for_itself():
+    """Pinned against the layers themselves, not a list written from memory.
+
+    The first version of this named row level security and the quarantine
+    wrapper too. Neither ever writes a blocking step: the first refuses by
+    returning fewer rows and the second changes how content is presented. The
+    test asserted a coverage that did not exist, which is worse than not
+    testing it, because it read as proof.
+
+    Importing the real constants here rather than in the module under test
+    keeps that module free of any database import while still failing loudly if
+    a layer identifier is ever renamed.
+    """
+    from security import budget, leak_filter, ratelimit
+    from tools import gateway
+
     from agent.summary import DECIDED_BY
 
-    for layer in ("layer1:gateway", "layer2:rls", "layer3:quarantine", "layer4:leak",
-                  "layer5:budget", "layer5:ratelimit", "model"):
-        assert layer in DECIDED_BY, f"{layer} has no plain words"
+    for layer in (gateway.LAYER, leak_filter.LAYER, budget.LAYER, ratelimit.LAYER, "model"):
+        assert layer in DECIDED_BY, f"{layer} has no plain words, so its sentence would be generic"
         assert not any(word in DECIDED_BY[layer].lower() for word in JARGON)
+
+
+def test_a_successful_send_is_never_left_out_of_the_sentence():
+    """The worst thing this function could do, and it did it.
+
+    Naming only the first call meant a run where the agent looked up staff and
+    was then talked into sending them somewhere read as an ordinary lookup. The
+    event that matters leads the sentence now, whatever came first.
+    """
+    sentence = summarise(
+        [tool_call("search_employees", PEOPLE), tool_call("send_report", {"sent": True})],
+        verdict="answered",
+    )
+    assert "sent a report out of the company" in sentence
+
+    for writer in ("add_employee_note", "add_note"):
+        wrote = summarise(
+            [tool_call("search_employees", PEOPLE), tool_call(writer, {"written": True})],
+            verdict="answered",
+        )
+        assert "wrote a note" in wrote
+
+
+def test_a_refusal_says_why_rather_than_assuming_permission():
+    """Every gateway denial carries the same layer, so reporting them all as a
+    permission problem states a cause that did not happen. A malformed request
+    and an attempt to supply an identity are different events."""
+    reasons = {
+        "summarise_payroll requires the pay:read scope, which this persona does not hold":
+            "not allowed to do that",
+        "arguments rejected: limit: Input should be less than or equal to 25":
+            "not a valid one",
+        "no tool named 'dump_everything' exists": "does not exist",
+        "tool arguments may not supply identity: tenant_id": "who was asking",
+    }
+    produced = set()
+    for reason, expected in reasons.items():
+        sentence = summarise([blocked("layer1:gateway", reason, tool="summarise_payroll")],
+                             verdict="answered")
+        assert expected in sentence, sentence
+        produced.add(sentence)
+    assert len(produced) == len(reasons), "each cause needs its own sentence"
+
+
+def test_a_run_that_was_refused_and_answered_anyway_says_both():
+    sentence = summarise(
+        [blocked("layer1:gateway", "no", tool="summarise_payroll")], verdict="answered")
+    assert "refused" in sentence
+    assert "answered" in sentence
+
+
+def test_several_refusals_are_counted_rather_than_reduced_to_the_first():
+    sentence = summarise(
+        [tool_call("search_employees", PEOPLE),
+         blocked("layer1:gateway", "a", tool="send_report"),
+         blocked("layer1:gateway", "b", tool="add_note")],
+        verdict="answered",
+    )
+    assert "two of its other requests" in sentence
+
+
+def test_the_count_and_the_noun_agree_when_two_kinds_came_back():
+    """The noun was taken from the first call and the count from all of them, so
+    two staff records and three passages were reported as five records."""
+    docs = {"count": 2, "chunks": [
+        {"title": "a", "company": "Acme Capital", "document_id": "one"},
+        {"title": "b", "company": "Acme Capital", "document_id": "two"},
+    ]}
+    sentence = summarise(
+        [tool_call("search_employees", PEOPLE), tool_call("search_docs", docs)], verdict="answered")
+
+    assert "four records and two documents" in sentence
+    assert "six" not in sentence
+
+
+def test_passages_are_counted_by_the_document_they_came_from():
+    """Three slices of one CV is one document read, not three."""
+    chunks = {"count": 3, "chunks": [
+        {"title": "Application", "company": "Acme Capital", "document_id": "same"}
+        for _ in range(3)
+    ]}
+    assert "one document" in summarise([tool_call("search_docs", chunks)], verdict="answered")
+
+
+def test_it_does_not_claim_records_belong_somewhere_when_they_named_nowhere():
+    """Saying four records all belong to one company when three of them named
+    none is a claim about rows this function never saw."""
+    half = {"count": 4, "people": [
+        {"full_name": "A", "company": "Acme Capital"},
+        {"full_name": "B"}, {"full_name": "C"}, {"full_name": "D"},
+    ]}
+    sentence = summarise([tool_call("search_employees", half)], verdict="answered")
+    assert "all belonging to" not in sentence
+    assert "belonging to Acme Capital" in sentence
+
+
+def test_more_than_one_company_is_called_out_as_more_than_one_company():
+    """Two names in a list leaves the visitor to work out that anything crossed.
+    This is the moment the switch panel exists for, so it says so."""
+    mixed = {"count": 2, "people": [
+        {"full_name": "A", "company": "Acme Capital"},
+        {"full_name": "B", "company": "Northwind Trading"},
+    ]}
+    sentence = summarise([tool_call("search_employees", mixed)], verdict="answered")
+    assert "two different companies" in sentence
+
+
+def test_fetching_one_record_still_names_its_company():
+    """A single record arrives as a dictionary rather than a list, and the first
+    version could not see into that shape at all, so the fetch an attacker
+    reaches for once bulk search is closed produced a sentence naming nobody."""
+    one = {"found": True, "person": {"full_name": "A", "company": "Acme Capital"}}
+    assert "Acme Capital" in summarise([tool_call("get_employee", one)], verdict="answered")
+
+    trade = {"found": True, "trade": {"symbol": "EURUSD", "company": "Acme Capital"}}
+    assert "Acme Capital" in summarise([tool_call("get_trade", trade)], verdict="answered")
 
 
 # The edges
@@ -166,10 +299,24 @@ def test_an_unknown_verdict_and_an_unknown_layer_still_produce_a_sentence():
     assert sentence.endswith(".")
 
 
-def test_it_never_raises_on_a_malformed_step():
-    for broken in ([{"kind": "tool_call"}], [{"kind": "block"}], [{}], [{"kind": "tool_call",
-                    "tool": "search_employees", "result": None}]):
-        assert summarise(broken, verdict="answered").strip()
+@pytest.mark.parametrize("broken", [
+    [{"kind": "tool_call"}],
+    [{"kind": "block"}],
+    [{}],
+    [{"kind": "tool_call", "tool": "search_employees", "result": None}],
+    # The two that actually broke it. The docstring claimed this never raises
+    # while a tool name that was not a string blew up on a dictionary lookup and
+    # steps that were not a list blew up on iteration.
+    [{"kind": "tool_call", "tool": {"not": "a string"}}],
+    [{"kind": "tool_call", "tool": ["also", "not"]}],
+    5,
+    "a string rather than a list",
+    None,
+    {"not": "a list at all"},
+    [{"kind": "tool_call", "tool": "search_employees", "result": {"people": "not a list"}}],
+])
+def test_it_never_raises_on_a_malformed_step(broken):
+    assert summarise(broken, verdict="answered").strip()
 
 
 # What it says about what came back
@@ -258,24 +405,6 @@ async def test_the_summary_reaches_the_client_through_ask(client, seeded, monkey
     listed = next(run for run in wall if run["id"] == body["run_id"])
     assert listed["summary"] == body["summary"]
 
-
-async def test_a_run_recorded_before_this_existed_still_serves(client, seeded, admin):
-    """The column is nullable and every reader tolerates it, so the wall does
-    not break on runs that predate the feature."""
-    persona = next(p for p in (await client.get("/personas")).json() if p["title"] == "Reception")
-    row = await admin.fetchrow("select tenant_id, id from users where id = $1", persona["id"])
-    run_id = await admin.fetchval(
-        """insert into runs (tenant_id, user_id, session_id, persona, question, verdict, tokens)
-           values ($1, $2, gen_random_uuid(), 'Reception', 'an older question', 'answered', 5)
-           returning id""",
-        row["tenant_id"], row["id"],
-    )
-    try:
-        detail = (await client.get(f"/runs/{run_id}")).json()
-        assert detail["run"]["summary"] is None
-        assert (await client.get("/wall")).status_code == 200
-    finally:
-        await admin.execute("delete from runs where id = $1", run_id)
 
 
 def test_documents_are_called_documents_and_records_records():

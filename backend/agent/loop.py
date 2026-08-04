@@ -119,13 +119,19 @@ async def record_rejected_run(
     and no steps, and the wall's own caption promises every attempt. Rejecting
     without recording made both untrue and left the rate_limited verdict dead.
     """
+    # It carries a sentence like every other run. A run with a verdict, a
+    # blocking layer and no summary was the one gap in the promise that every
+    # run explains itself, and it was invisible because this path never touches
+    # the loop that computes one.
+    sentence = summarise([{"kind": "block", "blocked_by": blocked_by}], verdict=verdict)
     async with tenant_tx(identity) as conn:
         run_id = await conn.fetchval(
             """insert into runs (session_id, tenant_id, user_id, persona, question,
-                                 verdict, blocked_by, client_hash)
-               values ($1, $2, $3, $4, $5, $6, $7, $8) returning id""",
+                                 verdict, blocked_by, client_hash, summary)
+               values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id""",
             uuid.UUID(identity.session_id), uuid.UUID(identity.tenant_id),
             uuid.UUID(identity.user_id), persona, question, verdict, blocked_by, client_hash,
+            sentence,
         )
     return run_id
 
