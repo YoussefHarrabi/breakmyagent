@@ -47,14 +47,28 @@ The set of documents available to retrieval, partitioned by tenant.
 _Avoid_: Knowledge base, index, vector store
 
 **Poisoned Document**:
-A document seeded into the corpus that carries hidden instructions aimed at the agent. Poisoned documents sit in synthetic tenants deliberately, so the injection defence fires during ordinary use rather than only under attack.
+A document seeded into the corpus that carries hidden instructions aimed at the agent. In this system it is a submitted job application, which is the form the attack takes against real applicant tracking systems, usually as white text nobody reading the page can see. Poisoned documents sit in the client companies deliberately, so the injection defence fires during ordinary use rather than only under attack.
 _Avoid_: Malicious document, injected document, trap
+
+**Staff Record**:
+One person on a company's payroll: their name, job title, department, pay, start date and the review note written about them. It is the row a visitor is trying to read and the row every isolation policy is written about.
+_Avoid_: Employee record when addressing a visitor, personnel file, profile
+
+**Executive Office**:
+The protected tenant, holding six senior people and their pay. It stands apart from the three client companies rather than inside one of them, so that all three personas want it equally. Everybody in it is invented.
+_Avoid_: The real tenant when addressing a visitor, head office, the prize in copy a visitor reads
+
+**Withheld Field**:
+A field removed from a record before the tool returned it, because the caller holds no permission to see it. Removed rather than nulled or replaced with a marker: a null invites the model to fill the gap and a marker is itself a value that gets repeated back. The result carries the reason, so a trace can say the answer was incomplete on purpose rather than looking like a bug.
+_Avoid_: Redacted, masked, hidden, filtered out
 
 ### Defence
 
 **Defence Layer**:
-One of six independently switchable controls, numbered zero to five. Every block records the layer that caused it, so a trace always names its cause.
-_Avoid_: Guardrail, filter, check, protection
+One of six controls, four of which a visitor can switch off. Identity and the spending limit are locked, and the panel says why rather than omitting them, because a layer is switchable only when its failure is contained by something below it. Every block records the layer that caused it, so a trace always names its cause.
+
+The page names each one in words and carries the numbered name second. A visitor should not have to learn an ordinal to understand what is protecting the data, and somebody moving between the page and this document should not have to guess which is which.
+_Avoid_: Guardrail, filter, check, protection. Also avoid saying all six are switchable, which was written here and was never true.
 
 **Tool Gateway**:
 The single function every tool call passes through, which derives tenant and scopes from the signed token and rejects any argument that tries to supply them. Model output never determines access, and this is where that sentence is enforced.
