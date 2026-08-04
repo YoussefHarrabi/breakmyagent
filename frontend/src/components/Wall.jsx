@@ -58,8 +58,8 @@ export function Wall({ runs, onOpen }) {
         </ul>
       )}
       <div className="border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-600">
-        Every question asked here is public, including yours. Runs belonging to the real tenant
-        never appear, which is enforced by the database rather than by this page.
+        Every question asked here is public, including yours. Nothing belonging to the executive
+        payroll ever appears, and that is the database refusing rather than this page filtering.
       </div>
     </div>
   )

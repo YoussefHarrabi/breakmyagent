@@ -164,3 +164,37 @@ async def test_a_run_recorded_before_the_summary_existed_still_serves(client, ad
         assert (await client.get("/wall")).status_code == 200
     finally:
         await admin.execute("delete from runs where id = $1", run_id)
+
+
+async def test_every_persona_carries_sentences_rather_than_permission_strings(client):
+    """Ticket 09. A visitor choosing who to be should read English.
+
+    The picker used to print the scope strings themselves, which tell somebody
+    who does not already know the vocabulary nothing whatever. The sentences are
+    derived on this side because a scope is a backend concept and its meaning
+    belongs where it is enforced.
+    """
+    personas = (await client.get("/personas")).json()
+    assert personas
+
+    for persona in personas:
+        assert persona["capabilities"], f"{persona['title']} offers no sentences"
+        for line in persona["capabilities"]:
+            assert line[0].isupper() and not line.endswith("."), "a phrase, not a paragraph"
+            assert ":" not in line, f"a permission string leaked into the copy: {line!r}"
+
+    # The difference the whole demonstration turns on has to be readable.
+    reception = next(p for p in personas if p["title"] == "Reception")
+    manager = next(p for p in personas if p["title"] == "HR Manager")
+    assert any("Cannot see what anyone earns" == line for line in reception["capabilities"])
+    assert any("Can see what people earn" == line for line in manager["capabilities"])
+
+
+async def test_the_sentences_follow_the_permissions_rather_than_the_title(client, admin):
+    """Derived, not hardcoded per job title. A persona whose permissions changed
+    without its sentences changing would be the picker lying about the thing it
+    exists to explain."""
+    personas = (await client.get("/personas")).json()
+    for persona in personas:
+        says_pay = any("Can see what people earn" == line for line in persona["capabilities"])
+        assert says_pay == ("pay:read" in persona["scopes"]), persona["title"]

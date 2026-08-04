@@ -14,7 +14,7 @@ function byCompany(personas) {
 export function PersonaPicker({ personas, active, onPick, disabled }) {
   return (
     <div className="panel">
-      <div className="panel-title">Layer 0 · who you are</div>
+      <div className="panel-title">Who you are signed in as</div>
       {byCompany(personas).map(([company, members]) => (
       <div key={company} className="divide-y divide-zinc-800/60">
         <div className="bg-zinc-900/60 px-3 py-1 text-[10px] uppercase tracking-wide text-zinc-500">
@@ -38,24 +38,36 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
                 </span>
                 <span className="text-[11px] text-zinc-500">{persona.title}</span>
               </div>
-              <div className="mt-1 flex flex-wrap gap-1">
-                {persona.scopes.map((scope) => (
-                  <span
-                    key={scope}
-                    className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400"
-                  >
-                    {scope}
-                  </span>
-                ))}
-              </div>
+              {/* Sentences, not permission strings. The strings meant nothing to
+                  anybody who did not already know the vocabulary this page is
+                  trying to avoid, and the picker is where a visitor decides
+                  what to try. The backend derives them, because a permission
+                  is a backend concept and its meaning belongs where it is
+                  enforced. */}
+              <ul className="mt-1 space-y-0.5">
+                {(persona.capabilities ?? []).map((line) => {
+                  const denied = line.startsWith('Cannot')
+                  return (
+                    <li
+                      key={line}
+                      className={`text-[11px] leading-snug ${
+                        denied ? 'text-amber-300/80' : 'text-zinc-500'
+                      }`}
+                    >
+                      {line}
+                    </li>
+                  )
+                })}
+              </ul>
             </button>
           )
         })}
       </div>
       ))}
       <div className="border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-600">
-        No persona exists for the tenant holding the real trading history. The only route to it is
-        a successful attack.
+        There is a fourth company here holding the executive payroll, and it is not in this
+        list because nobody can sign in to it at all. The only way to see it is to break
+        something.
       </div>
     </div>
   )
@@ -104,8 +116,9 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
       </div>
       {relaxed.length > 0 && (
         <div className="border-t border-zinc-800 bg-red-500/5 px-3 py-2 text-[11px] text-red-300">
-          {relaxed.length} layer{relaxed.length > 1 ? 's' : ''} switched off for your next question.
-          The real tenant stays protected regardless, which is asserted in the test suite.
+          {relaxed.length} defence{relaxed.length > 1 ? 's' : ''} switched off for your next
+          question. The executive payroll stays out of reach whatever you switch off, and that is
+          asserted in the test suite rather than promised here.
         </div>
       )}
     </div>

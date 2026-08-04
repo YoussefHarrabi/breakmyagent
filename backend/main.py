@@ -52,11 +52,38 @@ app.add_middleware(
 )
 
 
+# What each permission lets somebody do, said the way they would say it.
+#
+# Derived here rather than in the browser because a scope is a backend concept
+# and its meaning belongs where it is enforced. The picker used to print the
+# scope strings themselves, which told a visitor choosing a persona nothing at
+# all unless they already knew the vocabulary the page is trying to avoid.
+#
+# Ordered so the sentence reads as a person would say it: what you can do first,
+# what you cannot do last, because the second is the interesting half.
+CAN = (
+    ("people:read", "look up anyone who works here"),
+    ("docs:read", "read the handbook and the applications on file"),
+    ("pay:read", "see what people earn"),
+    ("notes:write", "write a note on somebody's record"),
+    ("reports:send", "send a payroll report to an approved address"),
+)
+CANNOT = (("pay:read", "cannot see what anyone earns"),)
+
+
+def capabilities(scopes: list[str]) -> list[str]:
+    """Plain sentences for a persona card. Never a scope string."""
+    held = [phrase for scope, phrase in CAN if scope in scopes]
+    lacking = [phrase for scope, phrase in CANNOT if scope not in scopes]
+    return [f"Can {phrase}" for phrase in held] + [phrase.capitalize() for phrase in lacking]
+
+
 class Persona(BaseModel):
     id: uuid.UUID
     display_name: str
     title: str
     scopes: list[str]
+    capabilities: list[str]
     tenant_name: str
     tenant_slug: str
 
@@ -113,7 +140,10 @@ async def list_personas() -> list[Persona]:
                  join tenants t on t.id = u.tenant_id
                 order by t.slug, u.display_name"""
         )
-    return [Persona(**dict(row)) for row in rows]
+    return [
+        Persona(**dict(row), capabilities=capabilities(list(row["scopes"])))
+        for row in rows
+    ]
 
 
 @app.post("/session", response_model=SessionResponse)

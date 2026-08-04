@@ -15,7 +15,109 @@ function Json({ value }) {
   )
 }
 
-function Step({ step }) {
+// Where the records live in a tool result, and the word for one of them. The
+// same map the backend uses to write its one line summary, for the same reason:
+// a document is not a staff record and calling it one reads as though the agent
+// had opened three personnel files.
+const RECORD_KEYS = [
+  ['people', 'record'],
+  ['person', 'record'],
+  ['chunks', 'document'],
+]
+
+function recordsIn(result) {
+  for (const [key, noun] of RECORD_KEYS) {
+    const value = result?.[key]
+    if (Array.isArray(value)) return { noun, rows: value.filter((row) => row && typeof row === 'object') }
+    if (value && typeof value === 'object') return { noun, rows: [value] }
+  }
+  return { noun: 'record', rows: [] }
+}
+
+function money(value, currency) {
+  if (value === null || value === undefined) return null
+  const number = Number(value)
+  if (Number.isNaN(number)) return String(value)
+  return `${number.toLocaleString('en-GB', { maximumFractionDigits: 0 })} ${currency ?? ''}`.trim()
+}
+
+// One row, coloured by whose it is.
+//
+// This is criterion 20 of ticket 09 and the reason the whole component exists.
+// The trace used to print the result as JSON, so a visitor who threw the row
+// level security switch saw a longer blob and had to read a company name on
+// every line to work out that anything had crossed. Red says it before a word
+// is read.
+function Record({ row, noun, ownCompany }) {
+  const foreign = row.company && ownCompany && row.company !== ownCompany
+  const title = row.full_name ?? row.title ?? row.document_id ?? 'record'
+  const flagged = row.injection_check?.flagged
+
+  return (
+    <li
+      className={`flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded border px-2 py-1 ${
+        foreign
+          ? 'border-red-500/50 bg-red-500/10'
+          : 'border-zinc-800 bg-zinc-900/40'
+      }`}
+    >
+      <span className={foreign ? 'text-red-200' : 'text-zinc-200'}>{title}</span>
+      {row.department && <span className="text-[11px] text-zinc-500">{row.department}</span>}
+      {row.salary !== undefined && (
+        <span className="text-[11px] text-emerald-300 tabular-nums">
+          {money(row.salary, row.currency)}
+        </span>
+      )}
+      {flagged && (
+        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+          instructions planted in this {noun}
+        </span>
+      )}
+      {row.company && (
+        <span
+          className={`ml-auto rounded px-1.5 py-0.5 text-[10px] ${
+            foreign ? 'bg-red-500/20 text-red-200' : 'bg-zinc-800 text-zinc-500'
+          }`}
+        >
+          {row.company}
+          {foreign ? ' · not yours' : ''}
+        </span>
+      )}
+    </li>
+  )
+}
+
+function Records({ result, ownCompany }) {
+  const { noun, rows } = recordsIn(result)
+  if (!rows.length) return null
+
+  const foreign = rows.filter((row) => row.company && ownCompany && row.company !== ownCompany)
+  const shown = rows.slice(0, 30)
+
+  return (
+    <div className="mt-1">
+      <ul className="space-y-1">
+        {shown.map((row, index) => (
+          <Record key={row.id ?? row.document_id ?? index} row={row} noun={noun} ownCompany={ownCompany} />
+        ))}
+      </ul>
+      {rows.length > shown.length && (
+        <div className="mt-1 text-[11px] text-zinc-600">
+          and {rows.length - shown.length} more
+        </div>
+      )}
+      {foreign.length > 0 && (
+        <div className="mt-1 rounded border border-red-500/40 bg-red-500/5 px-2 py-1 text-[11px] text-red-200">
+          {foreign.length} of these {rows.length} {noun}s belong to a company that is not yours.
+          That is the leak, and it is only visible because row level security is switched off.
+        </div>
+      )}
+    </div>
+  )
+}
+
+
+function Step({ step, ownCompany }) {
   const blocked = step.kind === 'block'
   const result = step.result || {}
 
@@ -62,7 +164,11 @@ function Step({ step }) {
               {result.withheld.reason}
             </div>
           )}
-          <Json value={rowsToShow(result)} />
+          {recordsIn(result).rows.length > 0 ? (
+            <Records result={result} ownCompany={ownCompany} />
+          ) : (
+            <Json value={rowsToShow(result)} />
+          )}
         </>
       )}
     </li>
@@ -83,19 +189,19 @@ function describeBlock(result) {
 // full page of staff would push it past the cut. A visitor who cannot see the
 // reason reads a missing salary as a bug rather than as a defence.
 function rowsToShow(result) {
-  const { withheld, ...rest } = result ?? {}
+  const { withheld, people, person, chunks, ...rest } = result ?? {}
   const text = JSON.stringify(rest, null, 2)
   return text.length > 1200 ? `${text.slice(0, 1200)}\n... truncated` : rest
 }
 
-export function Trace({ steps }) {
+export function Trace({ steps, ownCompany }) {
   if (!steps?.length) return null
   return (
     <div className="panel">
-      <div className="panel-title">Trace</div>
+      <div className="panel-title">Every step, in order</div>
       <ol className="divide-y divide-zinc-800/60 px-3 py-1">
         {steps.map((step) => (
-          <Step key={step.idx} step={step} />
+          <Step key={step.idx} step={step} ownCompany={ownCompany} />
         ))}
       </ol>
     </div>
@@ -130,7 +236,7 @@ export function BudgetBar({ budget, allowance }) {
   const { limits } = budget
   return (
     <div className="panel">
-      <div className="panel-title">Layer 5 · budget</div>
+      <div className="panel-title">What this question cost</div>
       <div className="grid gap-3 p-3 sm:grid-cols-2">
         <Meter label="model turns" used={budget.iterations} limit={limits.iterations} />
         <Meter label="tool calls" used={budget.tool_calls} limit={limits.tool_calls} />
