@@ -1,5 +1,7 @@
 # GLM 5.2 through opencode Go, instead of Groq and Gemini
 
+**Superseded in part by [ADR 0010](0010-minimax-m2-7-for-latency.md).** The provider, the adapter and the credential handling below all still hold. The model itself is now MiniMax M2.7, chosen on measured latency after this one was found to take thirteen seconds a turn and sometimes thirty.
+
 The specification named Groq running Llama 3.3 70B as the primary model with Gemini 2.0 Flash as fallback, both chosen for having free tiers. The build uses GLM 5.2 through an existing opencode Go subscription instead. It is already the model Sniper Entries runs in production, on 204 of the 280 executed trades, so the rationale text in the Real Tenant and the agent reading it come from the same model family, and its behaviour under adversarial input is behaviour Youssef has already watched in a live system.
 
 The model adapter stays thin and the provider stays swappable, which was the point of the original choice and is unaffected by this one. Being able to switch provider mid demonstration and show the trace change is still a goal.

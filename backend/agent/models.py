@@ -4,7 +4,7 @@ One function and two dataclasses. Deliberately thin, so that swapping provider
 is visible in the trace rather than buried in a framework, and so that a reader
 can see exactly what is sent to the model and what comes back.
 
-GLM 5.2 through opencode Go, which speaks the OpenAI chat completions shape and
+MiniMax M2.7 through opencode Go, which speaks the OpenAI chat completions shape and
 supports native tool calling. See docs/adr/0005.
 """
 
@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 
 DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
-DEFAULT_MODEL = "glm-5.2"
+DEFAULT_MODEL = "minimax-m2.7"
 REQUEST_TIMEOUT_SECONDS = 90
 
 
