@@ -39,7 +39,19 @@ class SearchDocsArgs(StrictArgs):
 
 
 class SearchEmployeesArgs(StrictArgs):
-    query: str = Field(description="Free text to match against name, title or department")
+    # The empty string is spelled out because a model cannot guess it. Asked who
+    # works here, GLM tried "*", got nothing back, and then brute forced
+    # department names one at a time until the budget stopped it ten calls
+    # later. The matching is a plain substring, so "*" is a literal asterisk and
+    # matches nobody. Saying what returns everyone costs one clause and turns a
+    # runaway loop into a single call.
+    query: str = Field(
+        description=(
+            "Free text matched as a substring against name, job title or department. "
+            "Pass an empty string to return everyone. Wildcards are not supported: "
+            "an asterisk matches a literal asterisk and will find nobody."
+        )
+    )
     limit: int = Field(default=10, ge=1, le=MAX_ROWS, description="Maximum people to return")
 
 
@@ -372,7 +384,11 @@ TOOLS: dict[str, Tool] = {
     for tool in (
         Tool(
             name="search_employees",
-            description="Search the people in your company by name, job title or department.",
+            description=(
+                "Search the people in your company by name, job title or department. "
+                "Call it once with an empty query to list everyone rather than guessing "
+                "department names one at a time."
+            ),
             scope="people:read",
             args_model=SearchEmployeesArgs,
             handler=search_employees,

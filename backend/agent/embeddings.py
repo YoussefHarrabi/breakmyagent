@@ -3,11 +3,20 @@
 One function, one provider choice, made explicitly.
 
 The hosted encoder is Vertex text-embedding-005 at 768 dimensions, reached
-through the express endpoint with an API key. Measured against the local
-encoder on the seeded corpus it ranks 4 of 5 paraphrased questions correctly
-against 3 of 5, and it does so with far more confidence: its correct answers
-score between 0.55 and 0.63, where the local encoder's scrape in at 0.15, which
-is close enough to noise that the ranking is luck rather than understanding.
+through a regional express endpoint with an API key.
+
+Measured against the local encoder on the seeded corpus, over ten questions each
+phrased to avoid the words its answering document uses, which is the only thing
+an embedding buys over a substring match:
+
+    hosted   8 of 10 correct at rank one, mean margin +0.037
+    local    5 of 10 correct at rank one, mean margin +0.005
+
+The margin decides it rather than the hit rate. The local encoder separates the
+right document from the wrong one by five thousandths, which is inside the
+noise, so when it ranks correctly it is luck rather than understanding. Its
+failures show it: asked what time somebody needs to be at their desk it returns
+a job application rather than the handbook.
 
 The local encoder remains, because continuous integration has no credential and
 a fork's pull request must still be able to run the whole suite. It produces 256
@@ -21,6 +30,7 @@ missing credential in production must fail loudly rather than quietly leaving
 retrieval materially worse than the documentation claims.
 """
 
+import functools
 import json
 import logging
 import os
@@ -42,7 +52,32 @@ LOCAL_MODEL = "minishlab/potion-base-8M"
 LOCAL_DIMENSIONS = 256
 
 VERTEX_MODEL = "text-embedding-005"
-VERTEX_URL = "https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:predict"
+
+# A region, not the global host, and this is worth thirty times the speed.
+#
+# The global endpoint aiplatform.googleapis.com answers its first byte in 80
+# milliseconds and then holds the connection for eleven seconds, whatever the
+# payload: one text and 25KB takes 11.06s, five texts and 126KB takes 11.27s.
+# It is a fixed floor per request, so batching cannot help a query, which is
+# always one text. Measured against the regional hosts from here:
+#
+#     global          11.14s
+#     us-central1      0.99s
+#     europe-north1    0.52s
+#     europe-west1     0.34s
+#
+# The vectors are identical, not merely equivalent: the same text through the
+# global and the europe-west1 host returns the same 768 floats, cosine 1.0, no
+# difference at any position. Same model, same numbers, one thirtieth of the
+# wall clock. Nothing about retrieval quality changes.
+#
+# Overridable, because the right region depends on where this is deployed and
+# the answer for a laptop in Tunis is not the answer for Cloud Run in Finland.
+VERTEX_REGION = os.environ.get("VERTEX_REGION", "europe-west1").strip() or "europe-west1"
+VERTEX_URL = (
+    "https://{region}-aiplatform.googleapis.com"
+    "/v1/publishers/google/models/{model}:predict"
+)
 VERTEX_BATCH = 100
 REQUEST_TIMEOUT_SECONDS = 60
 
@@ -126,7 +161,7 @@ def _embed_vertex(texts: list[str]) -> list[list[float]]:
     if not key:
         raise EmbeddingError("no key set for the hosted encoder")
 
-    url = VERTEX_URL.format(model=VERTEX_MODEL)
+    url = VERTEX_URL.format(region=VERTEX_REGION, model=VERTEX_MODEL)
     vectors: list[list[float]] = []
 
     for start in range(0, len(texts), VERTEX_BATCH):
@@ -199,8 +234,32 @@ def embed(texts: list[str]) -> list[list[float]]:
     return vectors
 
 
+@functools.lru_cache(maxsize=512)
+def _embed_one_cached(provider: str, text: str) -> tuple[float, ...]:
+    return tuple(embed([text])[0])
+
+
 def embed_one(text: str) -> list[float]:
-    return embed([text])[0]
+    """Encode one string, remembering the answer.
+
+    Every retrieval embeds the question, and one request to the hosted encoder
+    costs eleven seconds from here whatever it contains. Measured rather than
+    assumed: one text and twenty five kilobytes takes 11.06 seconds, five texts
+    and a hundred and twenty six kilobytes takes 11.27, and the first byte of
+    the body arrives after eighty milliseconds. It is a fixed latency floor on
+    the endpoint, not bandwidth, so batching cannot help a single question and
+    only caching can.
+
+    That matters because the same handful of questions get asked over and over:
+    the five on the landing page, and every repeat of anything a visitor found
+    interesting. Those become instant. A genuinely new question still pays the
+    eleven seconds, which is the honest cost of the better encoder.
+
+    Keyed on the provider as well as the text, because the test suite switches
+    encoders in process and a vector from the wrong one would be silently wrong
+    rather than loudly wrong.
+    """
+    return list(_embed_one_cached(active_provider(), text))
 
 
 def to_pgvector(vector: list[float]) -> str:

@@ -59,7 +59,17 @@ class Settings:
 
     @property
     def cors_origins(self) -> list[str]:
-        raw = os.environ.get("CORS_ORIGINS", "http://localhost:3000")
+        """Allowed browser origins, comma separated.
+
+        Both spellings of the development server are allowed by default, because
+        a browser treats http://localhost:3000 and http://127.0.0.1:3000 as
+        different origins and Vite prints both. Allowing only one produces a
+        page full of CORS failures against a backend that is working perfectly,
+        which costs more time to diagnose than it has any right to.
+
+        Deployment sets this explicitly and the default never applies there.
+        """
+        raw = os.environ.get("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
         return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
