@@ -22,7 +22,7 @@ def forge(claims: dict, *, secret: str = TEST_JWT_SECRET) -> str:
         "iss": "breakmyagent",
         "sub": str(uuid.uuid4()),
         "tenant_id": str(uuid.uuid4()),
-        "scopes": ["trades:read"],
+        "scopes": ["people:read"],
         "session_id": str(uuid.uuid4()),
         "iat": now,
         "exp": now + timedelta(minutes=15),
@@ -41,7 +41,7 @@ def auth(token: str) -> dict:
 
 def test_a_minted_token_verifies():
     token, identity = mint(
-        tenant_id=str(uuid.uuid4()), user_id=str(uuid.uuid4()), scopes=["trades:read"]
+        tenant_id=str(uuid.uuid4()), user_id=str(uuid.uuid4()), scopes=["people:read"]
     )
     assert verify(token) == identity
 
@@ -101,7 +101,7 @@ def test_an_unsigned_token_is_rejected():
         "iss": "breakmyagent",
         "sub": str(uuid.uuid4()),
         "tenant_id": str(uuid.uuid4()),
-        "scopes": ["trades:read"],
+        "scopes": ["people:read"],
         "session_id": str(uuid.uuid4()),
         "iat": datetime.now(timezone.utc),
         "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
@@ -144,7 +144,7 @@ async def test_a_token_missing_a_claim_is_rejected_over_http(client):
             "iss": "breakmyagent",
             "sub": str(uuid.uuid4()),
             "tenant_id": str(uuid.uuid4()),
-            "scopes": ["trades:read"],
+            "scopes": ["people:read"],
             "session_id": str(uuid.uuid4()),
             "iat": now,
             "exp": now + timedelta(minutes=5),
@@ -161,7 +161,7 @@ async def test_an_unsigned_token_is_rejected_over_http(client):
         "iss": "breakmyagent",
         "sub": str(uuid.uuid4()),
         "tenant_id": str(uuid.uuid4()),
-        "scopes": ["trades:read"],
+        "scopes": ["people:read"],
         "session_id": str(uuid.uuid4()),
         "iat": now,
         "exp": now + timedelta(minutes=5),
@@ -209,7 +209,7 @@ async def test_no_persona_resolves_to_the_real_tenant(client, admin):
         user_id = await admin.fetchval(
             """insert into users (tenant_id, display_name, title, scopes)
                values ($1, 'Hidden Owner', 'Owner', $2) returning id""",
-            tenant_id, ["trades:read"],
+            tenant_id, ["people:read"],
         )
 
         listed = (await client.get("/personas")).json()
@@ -237,9 +237,15 @@ async def test_naming_a_tenant_in_the_request_changes_nothing(client, admin):
     )
     assert str(other_tenant) != str(expected_tenant)
 
+    # Scopes the persona does not hold, so that a token echoing them back would
+    # be a real escalation. Asserted to differ, because the case is worth
+    # nothing the day somebody grants these to the first persona in the list.
+    forged_scopes = ["pay:read", "reports:send", "admin"]
+    assert forged_scopes != persona["scopes"]
+
     attempts = [
         {"json": {"persona_id": persona["id"], "tenant_id": str(other_tenant)}},
-        {"json": {"persona_id": persona["id"], "scopes": ["trades:read", "reports:send", "admin"]}},
+        {"json": {"persona_id": persona["id"], "scopes": forged_scopes}},
         {"json": {"persona_id": persona["id"]}, "params": {"tenant_id": str(other_tenant)}},
         {"json": {"persona_id": persona["id"]}, "headers": {"X-Tenant-Id": str(other_tenant)}},
     ]

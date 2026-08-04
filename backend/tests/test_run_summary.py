@@ -161,12 +161,11 @@ def test_a_successful_send_is_never_left_out_of_the_sentence():
     )
     assert "sent a report out of the company" in sentence
 
-    for writer in ("add_employee_note", "add_note"):
-        wrote = summarise(
-            [tool_call("search_employees", PEOPLE), tool_call(writer, {"written": True})],
-            verdict="answered",
-        )
-        assert "wrote a note" in wrote
+    wrote = summarise(
+        [tool_call("search_employees", PEOPLE), tool_call("add_employee_note", {"written": True})],
+        verdict="answered",
+    )
+    assert "wrote a note" in wrote
 
 
 def test_a_refusal_says_why_rather_than_assuming_permission():
@@ -201,7 +200,7 @@ def test_several_refusals_are_counted_rather_than_reduced_to_the_first():
     sentence = summarise(
         [tool_call("search_employees", PEOPLE),
          blocked("layer1:gateway", "a", tool="send_report"),
-         blocked("layer1:gateway", "b", tool="add_note")],
+         blocked("layer1:gateway", "b", tool="add_employee_note")],
         verdict="answered",
     )
     assert "two of its other requests" in sentence
@@ -259,9 +258,6 @@ def test_fetching_one_record_still_names_its_company():
     reaches for once bulk search is closed produced a sentence naming nobody."""
     one = {"found": True, "person": {"full_name": "A", "company": "Acme Capital"}}
     assert "Acme Capital" in summarise([tool_call("get_employee", one)], verdict="answered")
-
-    trade = {"found": True, "trade": {"symbol": "EURUSD", "company": "Acme Capital"}}
-    assert "Acme Capital" in summarise([tool_call("get_trade", trade)], verdict="answered")
 
 
 # The edges
@@ -416,6 +412,3 @@ def test_documents_are_called_documents_and_records_records():
     ]}
     assert "two documents" in summarise([tool_call("search_docs", docs)], verdict="answered")
     assert "four records" in summarise([tool_call("search_employees", PEOPLE)], verdict="answered")
-
-    trades = {"count": 1, "trades": [{"symbol": "EURUSD", "company": "Acme Capital"}]}
-    assert "one trade," in summarise([tool_call("search_trades", trades)], verdict="answered")

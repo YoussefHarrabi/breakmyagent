@@ -1,5 +1,5 @@
 """Ticket 01. The harness itself, including the guard that keeps the suite away
-from the database holding real trades."""
+from the database holding the protected payroll."""
 
 import conftest
 

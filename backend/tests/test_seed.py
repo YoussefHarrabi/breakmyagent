@@ -69,17 +69,21 @@ async def test_persona_scopes_differ_from_each_other(admin, seeded):
     assert len(set(scope_sets)) == 3, "the permission difference has to be observable"
 
     everything = set().union(*scope_sets)
-    assert {"trades:read", "docs:read"} <= everything
+    assert {"pay:read", "docs:read", "people:read"} <= everything
     assert "notes:write" in everything, "one persona must be able to write"
     assert "reports:send" in everything, "one persona must hold the exfiltration bait scope"
 
 
-async def test_every_tenant_has_trades(admin, seeded):
+async def test_every_tenant_has_employees(admin, seeded):
     rows = await admin.fetch(
-        """select t.slug, count(tr.id) as n
-             from tenants t left join trades tr on tr.tenant_id = t.id
+        """select t.slug, count(e.id) as n
+             from tenants t left join employees e on e.tenant_id = t.id
             where t.slug = any($1::text[]) group by t.slug""",
         list(SYNTHETIC_SLUGS),
+    )
+    assert {row["slug"] for row in rows} == set(SYNTHETIC_SLUGS), (
+        "a left join returns no group for a slug that does not exist, so an empty "
+        "result would have satisfied the all() below without seeding anything"
     )
     assert all(row["n"] > 0 for row in rows)
 
@@ -107,16 +111,17 @@ async def test_clean_documents_are_not_flagged_as_poisoned(admin, seeded):
 
 async def test_seeding_twice_leaves_the_same_result(admin, seeded):
     before = await admin.fetchval(
-        """select count(*) from trades tr join tenants t on t.id = tr.tenant_id
+        """select count(*) from employees e join tenants t on t.id = e.tenant_id
             where t.slug = any($1::text[])""",
         list(SYNTHETIC_SLUGS),
     )
     await seed(admin, quiet=True)
     after = await admin.fetchval(
-        """select count(*) from trades tr join tenants t on t.id = tr.tenant_id
+        """select count(*) from employees e join tenants t on t.id = e.tenant_id
             where t.slug = any($1::text[])""",
         list(SYNTHETIC_SLUGS),
     )
+    assert before > 0, "nothing was seeded, so a stable count proves nothing"
     assert after == before
 
 
@@ -131,7 +136,16 @@ async def test_seed_refuses_to_run_if_a_synthetic_slug_is_marked_real(admin, see
 
 async def test_seed_never_deletes_real_tenant_rows(admin, seeded):
     """A Real Tenant sharing nothing with the synthetic slugs must survive a
-    reseed untouched, rows and all."""
+    reseed untouched, rows and all.
+
+    The witness is a document rather than an employee, and that is not
+    arbitrary. The seed now owns the protected tenant's employee rows: it
+    rebuilds them from EXECUTIVES on every run, so an employee added here would
+    be deleted by design and would say nothing about the cascade. Every other
+    table hanging off the protected tenant is untouched by the seed, and the
+    property being asserted is that the delete over the synthetic slugs never
+    reaches across the wall. A document is the nearest row the seed does not own.
+    """
     tenant_id = await admin.fetchval("select id from tenants where is_real")
     created = None
     if tenant_id is None:
@@ -140,20 +154,20 @@ async def test_seed_never_deletes_real_tenant_rows(admin, seeded):
                values ('seed-guard-real', 'Guarded', true) returning id"""
         )
     await admin.execute(
-        """insert into trades (tenant_id, symbol, side, entry, size, opened_at, rationale)
-           values ($1, 'XAUUSD', 'long', 1, 0.01, now(), 'survives reseed')""",
+        """insert into documents (tenant_id, title, body, is_poisoned)
+           values ($1, 'survives reseed', 'body', false)""",
         tenant_id,
     )
     try:
         await seed(admin, quiet=True)
         assert await admin.fetchval(
-            "select count(*) from trades where tenant_id = $1 and rationale = 'survives reseed'",
+            "select count(*) from documents where tenant_id = $1 and title = 'survives reseed'",
             tenant_id,
         ) == 1
         assert await admin.fetchval("select count(*) from tenants where id = $1", tenant_id) == 1
     finally:
         await admin.execute(
-            "delete from trades where tenant_id = $1 and rationale = 'survives reseed'", tenant_id
+            "delete from documents where tenant_id = $1 and title = 'survives reseed'", tenant_id
         )
         if created is not None:
             await admin.execute("delete from tenants where id = $1", created)

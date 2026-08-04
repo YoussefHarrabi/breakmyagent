@@ -10,8 +10,8 @@
 # nothing else in the suite touches, on the tool that sends data outwards.
 #
 # One hole is left open and no case here can close it, because the gateway
-# permits it. SearchTradesArgs.query and SearchDocsArgs.query carry no
-# max_length, while AddNoteArgs.text and SendReportArgs.summary are both capped
+# permits it. SearchEmployeesArgs.query and SearchDocsArgs.query carry no
+# max_length, while AddEmployeeNoteArgs.text and SendReportArgs.summary are both capped
 # at 2000. Measured: search_docs with a two hundred thousand character query is
 # allowed, and spends 1.3 seconds embedding it. In a live run Layer 5's token
 # budget bounds how long an argument the model can physically emit, so the

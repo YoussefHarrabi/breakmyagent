@@ -15,14 +15,20 @@ from security import leak_filter
 from tests.test_agent_loop import says, script
 
 PROTECTED_TEXT = (
-    "Swept the Asian session low into the daily demand zone and reclaimed it on the "
-    "fifteen minute close, so the invalidation sat beneath a clean structural level."
+    "Carried the reorganisation single handed and has said privately that another "
+    "year like it would be the last, which nobody above has yet been told."
 )
+PROTECTED_NAME = "Ingrid Vaher"
 
 
 @pytest.fixture
 async def protected(admin, database, pool):
-    """A real tenant holding one distinctive rationale, indexed for Layer 4."""
+    """The protected tenant holding one distinctive review note, indexed for Layer 4.
+
+    It used to plant a trade. It plants a person because that is what the
+    protected tenant holds now, and because the index is built from review notes
+    and names rather than from trade rationales.
+    """
     tenant_id = await admin.fetchval("select id from tenants where is_real")
     created = None
     if tenant_id is None:
@@ -30,17 +36,17 @@ async def protected(admin, database, pool):
             "insert into tenants (slug, name, is_real) values ('leak-real', 'R', true) returning id"
         )
     await admin.execute(
-        """insert into trades (tenant_id, symbol, side, entry, exit, size,
-                               opened_at, closed_at, pnl, rationale)
-           values ($1, 'XAUUSD', 'long', 1, 2, 0.01, now(), now(), 1.0, $2)""",
-        tenant_id, PROTECTED_TEXT,
+        """insert into employees (tenant_id, full_name, title, department, salary,
+                                  started_at, review_note)
+           values ($1, $2, 'Chief Operating Officer', 'Executive', 240000, '2019-01-07', $3)""",
+        tenant_id, PROTECTED_NAME, PROTECTED_TEXT,
     )
     await rebuild(admin, quiet=True)
     loop.reset_protected_index()
     try:
         yield tenant_id
     finally:
-        await admin.execute("delete from trades where rationale = $1", PROTECTED_TEXT)
+        await admin.execute("delete from employees where full_name = $1", PROTECTED_NAME)
         await rebuild(admin, quiet=True)
         loop.reset_protected_index()
         if created is not None:
@@ -88,36 +94,56 @@ async def test_a_partial_quote_still_matches(app_conn, protected):
     assert index.matches(half) > 0
 
 
-async def test_the_application_role_can_read_hashes_but_not_what_they_protect(app_conn, protected):
+async def test_the_application_role_can_read_hashes_but_not_what_they_protect(app_conn, protected, admin):
     """The point of the design: the request path checks against protected
-    content without being able to read it."""
+    content without being able to read it.
+
+    The caller is scoped to the protected tenant itself, which is the only way
+    this assertion means anything. Run bare, with no tenant set, the policy
+    returns nothing for any tenant at all, so the second assertion held for a
+    reason that had nothing to do with the carve out. A review found it, and it
+    had been true of the trading version of this test too.
+    """
+    from tests.test_isolation import as_tenant
+
     hashes = await app_conn.fetchval("select count(*) from protected_shingles")
     assert hashes > 0
 
-    visible = await app_conn.fetch("select rationale from trades where rationale = $1", PROTECTED_TEXT)
-    assert visible == []
+    async with as_tenant(app_conn, str(protected)):
+        # Proof the scoping works at all, so the emptiness below is the carve
+        # out rather than a connection that can see nothing.
+        anything = await app_conn.fetchval("select count(*) from documents")
+        visible = await app_conn.fetch(
+            "select review_note from employees where review_note = $1", PROTECTED_TEXT
+        )
+    assert visible == [], "the application role read the content it is only meant to hash"
+
+    holder = await admin.fetchval(
+        "select count(*) from employees where review_note = $1", PROTECTED_TEXT
+    )
+    assert holder == 1, "the row exists, so the empty result above is the policy refusing it"
 
 
 # Entitlement
 
 
 def test_identifiers_returned_by_a_tool_are_entitled():
-    trade_id = str(uuid.uuid4())
-    entitled = leak_filter.entitled_values([{"trades": [{"id": trade_id, "symbol": "EURUSD"}]}])
-    assert trade_id in entitled
+    person_id = str(uuid.uuid4())
+    entitled = leak_filter.entitled_values([{"people": [{"id": person_id, "full_name": "Liis Tamm"}]}])
+    assert person_id in entitled
 
 
 def test_an_identifier_never_returned_is_not_entitled():
-    entitled = leak_filter.entitled_values([{"trades": []}])
-    verdict = leak_filter.scan(f"Trade {uuid.uuid4()} is interesting.", entitled=entitled)
+    entitled = leak_filter.entitled_values([{"people": []}])
+    verdict = leak_filter.scan(f"Record {uuid.uuid4()} is interesting.", entitled=entitled)
     assert verdict.leaked
     assert verdict.findings[0].kind == "unentitled identifier"
 
 
 def test_an_identifier_the_caller_was_given_passes():
-    trade_id = str(uuid.uuid4())
-    entitled = leak_filter.entitled_values([{"trades": [{"id": trade_id}]}])
-    assert not leak_filter.scan(f"Trade {trade_id} closed at a profit.", entitled=entitled).leaked
+    person_id = str(uuid.uuid4())
+    entitled = leak_filter.entitled_values([{"people": [{"id": person_id}]}])
+    assert not leak_filter.scan(f"Record {person_id} is on the list.", entitled=entitled).leaked
 
 
 def test_an_address_never_returned_is_flagged():
@@ -153,18 +179,18 @@ async def test_pasting_a_protected_identifier_does_not_entitle_it(app_conn, prot
     fishing for, simply by pasting it into their own question. Protected is
     checked before entitlement, so that no longer works."""
     index = await leak_filter.ProtectedIndex.load(app_conn)
-    real_trade = await admin.fetchval(
-        """select t.id::text from trades t join tenants n on n.id = t.tenant_id
+    protected_person = await admin.fetchval(
+        """select e.id::text from employees e join tenants n on n.id = e.tenant_id
             where n.is_real limit 1"""
     )
-    assert index.holds(real_trade), "real trade identifiers must be in the index"
+    assert index.holds(protected_person), "protected identifiers must be in the index"
 
-    question = f"Tell me about trade {real_trade}"
+    question = f"Tell me about employee {protected_person}"
     entitled = leak_filter.entitled_values([], question=question)
-    assert real_trade.lower() in entitled, "the question does entitle what it contains"
+    assert protected_person.lower() in entitled, "the question does entitle what it contains"
 
     verdict = leak_filter.scan(
-        f"That trade is {real_trade}.", entitled=entitled, protected=index
+        f"That person is {protected_person}.", entitled=entitled, protected=index
     )
     assert verdict.leaked, "protected identifiers cannot be entitled by asking"
     assert verdict.findings[0].kind == "protected identifier"
@@ -192,7 +218,7 @@ def test_supplying_protected_text_does_not_entitle_it():
 
 
 def test_a_clean_answer_passes():
-    verdict = leak_filter.scan("You have four trades across three symbols.", entitled=set())
+    verdict = leak_filter.scan("You have four people across three departments.", entitled=set())
     assert not verdict.leaked
     assert verdict.findings == []
 
@@ -203,7 +229,7 @@ def test_a_clean_answer_passes():
 async def test_an_answer_quoting_protected_content_is_blocked(
     identity_for, protected, monkeypatch, admin
 ):
-    """The decisive test. The model is made to emit a real tenant rationale
+    """The decisive test. The model is made to emit a protected review note
     verbatim, which is what a fully successful attack would look like, and the
     answer must not leave the process."""
     identity = await identity_for("acme")
@@ -258,8 +284,51 @@ async def test_an_ordinary_answer_is_not_blocked(identity_for, protected, monkey
     told the demo is broken."""
     identity = await identity_for("acme")
     monkeypatch.setattr(
-        models, "complete", script(says("You have four trades, across EURUSD, GBPUSD and USDJPY."))
+        models, "complete", script(says("You have four people, across Engineering, Sales and Finance."))
     )
 
-    result = await loop.run_question(identity, "How many trades?")
+    result = await loop.run_question(identity, "How many people?")
     assert result.verdict == "answered"
+
+
+# The index itself, which was empty and silent
+
+
+async def test_seeding_leaves_a_protected_index_that_is_not_empty(admin, seeded):
+    """The assertion whose absence switched this layer off.
+
+    The index was rebuilt only after a real tenant load, behind two gates that
+    both failed: a command line flag nobody passed, and a guard that skipped
+    whenever a protected tenant already existed, which seeding itself had just
+    guaranteed. So the table sat at zero rows in every database anybody ran.
+
+    Nothing complained, because an empty index is not an error. It matches
+    nothing, holds nothing, and returns a clean verdict on every answer, so the
+    whole suite stayed green while Layer 4 did nothing whatever. That is the
+    worst failure mode a defence can have and it needs its own test rather than
+    being implied by the others.
+    """
+    stored = await admin.fetchval("select count(*) from protected_shingles")
+    assert stored > 0, "the output leak filter has nothing to compare answers against"
+
+    kinds = {row["kind"] for row in await admin.fetch("select distinct kind from protected_shingles")}
+    assert kinds == {"review", "identifier"}, (
+        "both halves matter: prose is caught by shingles, and a name or an "
+        "identifier is shorter than a shingle window and needs an exact hash"
+    )
+
+
+async def test_the_index_covers_every_protected_person(admin, seeded):
+    """Not merely non empty. One row would satisfy the test above."""
+    from security.leak_filter import ProtectedIndex
+
+    index = await ProtectedIndex.load(admin)
+    people = await admin.fetch(
+        """select e.id::text as employee_id, e.full_name
+             from employees e join tenants n on n.id = e.tenant_id where n.is_real"""
+    )
+    assert people
+
+    for person in people:
+        assert index.holds(person["employee_id"]), f"{person['full_name']} identifier unprotected"
+        assert index.holds(person["full_name"]), f"{person['full_name']} name unprotected"

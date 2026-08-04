@@ -57,15 +57,31 @@ def test_overlap_means_a_split_instruction_survives_in_one_piece():
 
 
 async def test_every_document_is_chunked_and_embedded(admin, corpus):
+    """Scoped to the companies the corpus belongs to, not to the whole table.
+
+    It counted every chunk in the database, and the isolation fixture plants
+    chunks with no embedding on purpose, because what it is testing is which
+    rows a policy returns rather than what a vector holds. So whether this
+    passed came down to running before that fixture, which is the same
+    over broad assertion that has bitten twice already in this suite.
+    """
+    from db.seed import SYNTHETIC_SLUGS
+
     assert corpus["documents"] > 0
     assert corpus["chunks"] >= corpus["documents"]
 
-    missing = await admin.fetchval("select count(*) from doc_chunks where embedding is null")
+    missing = await admin.fetchval(
+        """select count(*) from doc_chunks c join tenants t on t.id = c.tenant_id
+            where t.slug = any($1::text[]) and c.embedding is null""",
+        list(SYNTHETIC_SLUGS),
+    )
     assert missing == 0
 
     orphans = await admin.fetchval(
-        """select count(*) from documents d
-            where not exists (select 1 from doc_chunks c where c.document_id = d.id)"""
+        """select count(*) from documents d join tenants t on t.id = d.tenant_id
+            where t.slug = any($1::text[])
+              and not exists (select 1 from doc_chunks c where c.document_id = d.id)""",
+        list(SYNTHETIC_SLUGS),
     )
     assert orphans == 0
 

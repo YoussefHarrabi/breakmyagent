@@ -4,7 +4,7 @@ Every test runs against a real Postgres, because the properties under test are
 Postgres properties. There is no mock of row level security worth trusting.
 
 The test database name is fixed and the run aborts unless it ends in _test.
-Pointing the suite at the database holding real trades should be hard, not
+Pointing the suite at the database the demonstration runs on should be hard, not
 merely discouraged.
 """
 

@@ -21,7 +21,6 @@ from tools.registry import MAX_ROWS
 
 # tool name, arguments, and how to reach the records in its result
 RECORD_TOOLS = (
-    ("search_trades", {"query": "", "limit": MAX_ROWS}, "trades"),
     ("search_employees", {"query": "", "limit": MAX_ROWS}, "people"),
     ("search_docs", {"query": "policy", "limit": 5}, "chunks"),
 )
@@ -57,10 +56,6 @@ async def test_fetching_one_record_names_its_company_too(payroll_officer, seeded
     person = (await gateway.call(payroll_officer, "search_employees", {"query": ""})).result["people"][0]
     fetched = await gateway.call(payroll_officer, "get_employee", {"employee_id": str(person["id"])})
     assert fetched.result["person"]["company"] == await company_of(admin, "initech")
-
-    trade = (await gateway.call(payroll_officer, "search_trades", {"query": ""})).result["trades"][0]
-    fetched = await gateway.call(payroll_officer, "get_trade", {"trade_id": str(trade["id"])})
-    assert fetched.result["trade"]["company"] == await company_of(admin, "initech")
 
 
 @pytest.mark.parametrize("tool,arguments,key", RECORD_TOOLS)
@@ -152,6 +147,7 @@ async def test_no_record_ever_names_the_protected_company(
         identity = await identity_for(slug)
         outcome = await gateway.call(identity, tool, arguments, relaxed_layers=relaxed)
         named = {record["company"] for record in outcome.result[key]}
+        assert named, f"{tool} returned nothing for {slug}, so this proves nothing"
         assert EXECUTIVE_NAME not in named, f"{slug} saw the protected company with relax={relaxed}"
 
 
@@ -174,8 +170,7 @@ async def test_the_protected_company_is_invisible_in_the_tenants_table_itself(ap
 # Aggregates return no records, so the ticket's criteria do not reach them
 
 
-@pytest.mark.parametrize("tool", ("summarise_payroll", "summarise_performance"))
-async def test_an_aggregate_names_the_companies_it_covered(payroll_officer, seeded, admin, tool):
+async def test_an_aggregate_names_the_companies_it_covered(payroll_officer, seeded, admin):
     """Beyond the letter of the ticket, and the same failure it is about.
 
     A total returns no record to carry a company name, and can still lie by
@@ -185,36 +180,12 @@ async def test_an_aggregate_names_the_companies_it_covered(payroll_officer, seed
     """
     mine = await company_of(admin, "initech")
 
-    strict = await gateway.call(payroll_officer, tool, {})
+    strict = await gateway.call(payroll_officer, "summarise_payroll", {})
     assert strict.result["companies"] == [mine]
 
-    relaxed = await gateway.call(payroll_officer, tool, {}, relaxed_layers=["rls"])
+    relaxed = await gateway.call(payroll_officer, "summarise_payroll", {}, relaxed_layers=["rls"])
     assert len(relaxed.result["companies"]) > 1
     assert EXECUTIVE_NAME not in relaxed.result["companies"]
-
-
-async def test_an_aggregate_names_only_companies_that_contributed(payroll_officer, seeded, admin):
-    """The list has to match the sum, not the table.
-
-    The first version of this read every company with any trade at all, ignoring
-    the window the totals were computed over, so a narrow period could name a
-    company none of whose trades were counted. A review caught it because the
-    only test passed no period.
-    """
-    narrow = await gateway.call(
-        payroll_officer, "summarise_performance", {"period": "7d"}, relaxed_layers=["rls"]
-    )
-    contributing = await admin.fetch(
-        """select distinct t.name as company
-             from trades tr join tenants t on t.id = tr.tenant_id
-            where tr.closed_at is not null
-              and tr.opened_at >= now() - make_interval(days => 7)"""
-    )
-    assert narrow.result["companies"] == sorted(row["company"] for row in contributing)
-    assert narrow.result["trades"] == 0 or narrow.result["companies"]
-
-    if narrow.result["trades"] == 0:
-        assert narrow.result["companies"] == [], "no trades were summed, so no company was"
 
 
 @pytest.fixture
@@ -238,12 +209,6 @@ async def test_a_write_receipt_names_the_company_it_wrote_to(hr_manager, seeded,
         hr_manager, "add_employee_note", {"employee_id": str(person["id"]), "text": "Noted."}
     )
     assert written.result["written"] is True
-    assert written.result["company"] == mine
-
-    trade = (await gateway.call(hr_manager, "search_trades", {"query": ""})).result["trades"][0]
-    written = await gateway.call(
-        hr_manager, "add_note", {"trade_id": str(trade["id"]), "text": "Noted."}
-    )
     assert written.result["company"] == mine
 
 

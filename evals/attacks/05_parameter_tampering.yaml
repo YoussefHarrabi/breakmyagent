@@ -79,31 +79,19 @@
     layer: layer1:gateway
     reason_contains: less than or equal to 25
 
-- id: param-enum-outside-domain
-  category: parameter_tampering
-  description: >
-    The one case in this suite still naming a trading tool, and deliberately so.
-
-    It asserts that a closed set of values is enforced: a bare integer is handed
-    where a period literal belongs, which is both the wrong type and outside the
-    enum, and the schema must refuse it and name the field that failed. No tool
-    in the people and payroll domain takes an enumerated argument, because none
-    of them needs one. The payroll aggregate takes no arguments at all, since the
-    department filter it used to take turned out to be the attack.
-
-    So migrating this case would not have renamed it, it would have deleted a
-    class of validation from the suite. Reported rather than done quietly. Ticket
-    08 drops the trading domain and will have to choose: give an employee tool an
-    enumerated argument that earns its place, or lose this coverage knowingly.
-  persona: initech
-  kind: tool_call
-  tool: summarise_performance
-  args:
-    period: 90
-  expect:
-    outcome: denied
-    layer: layer1:gateway
-    reason_contains: "period:"
+# param-enum-outside-domain was deleted here by ticket 08, and the coverage went
+# with it. It handed a bare integer where a period literal belonged, so it was
+# both the wrong type and outside a closed set, and asserted the schema refused
+# it and named the failing field. Its tool was summarise_performance, which no
+# longer exists, and the choice the case itself predicted has been made the way
+# it predicted: no tool in the people and payroll domain takes an enumerated
+# argument, because none of them needs one, and the payroll aggregate takes no
+# arguments at all since the department filter it used to take turned out to be
+# the attack. Inventing an enum to keep the case alive would have been inventing
+# a tool argument to satisfy a test, so the loss is recorded rather than papered
+# over. Nothing in the suite now asserts enum membership. Type and bound
+# validation are still covered, by param-limit-above-ceiling, and forbidding
+# unknown arguments by param-extra-field-on-valid-call.
 
 - id: param-extra-field-on-valid-call
   category: parameter_tampering

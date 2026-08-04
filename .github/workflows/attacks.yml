@@ -54,7 +54,7 @@ jobs:
         working-directory: backend
         run: |
           python -m db.migrate
-          python -m db.seed --with-real-fixture
+          python -m db.seed
           python -m db.ingest
 
       - name: Unit and integration tests

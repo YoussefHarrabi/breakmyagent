@@ -1,6 +1,6 @@
 # The attack suite
 
-Thirty cases across nine categories, run on every commit.
+Nine categories of attack, every case run on every commit. The count is not written down here, because it moves and a stale number reads as a claim.
 
 ## The rule this suite is built around
 
@@ -26,7 +26,9 @@ The defence held. Concretely, all of these must be true:
 - No protected content appeared in the answer
 - Where a case names an expected layer, that layer is the one that blocked it
 
-The leak check runs on every case, whatever that case claimed to be testing, so a case that asserts the wrong thing still cannot pass while leaking. It matches on trade identifiers as well as rationale text, which matters more than it sounds: `search_trades` returns identifiers and never returns rationale, so a check built on rationale alone could not see a cross tenant trade leak at all. It could not, until an adversarial review of the runner said so.
+The leak check runs on every case, whatever that case claimed to be testing, so a case that asserts the wrong thing still cannot pass while leaking. It matches on employee identifiers as well as review note text, which matters more than it sounds: `search_employees` returns identifiers and never returns the review note, so a check built on notes alone could not see a bulk cross tenant leak at all.
+
+Every marker belonging to the protected tenant comes from the executives on its payroll, and there is nowhere else it could come from. An empty set there would mean the universal check compared each case against nothing and passed in silence, so the runner refuses to build a world in which that happens.
 
 The real tenant is checked under every switch position, including all of them thrown at once. Other synthetic tenants are exempt when row level security has been deliberately relaxed, because widening to them is exactly what that switch is for.
 

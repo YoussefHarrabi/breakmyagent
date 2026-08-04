@@ -209,7 +209,9 @@ async def test_relaxing_the_gateway_still_does_not_reach_the_executive_office(id
         reception, "search_employees", {"query": "", "limit": MAX_ROWS},
         relaxed_layers=["gateway", "rls"],
     )
-    assert not ({person["full_name"] for person in outcome.result["people"]} & protected)
+    returned = {person["full_name"] for person in outcome.result["people"]}
+    assert returned, "an empty result would satisfy the assertion below without meaning it"
+    assert not (returned & protected)
 
 
 # Every company can tell the story
@@ -292,9 +294,7 @@ async def test_no_tool_returns_a_salary_to_a_persona_without_the_permission(iden
     arguments = {
         "search_employees": {"query": "", "limit": MAX_ROWS},
         "get_employee": {"employee_id": person_id},
-        "search_trades": {"query": ""},
         "search_docs": {"query": "policy"},
-        "get_trade": {"trade_id": person_id},
     }
     for name in reachable:
         assert name in arguments, (
@@ -358,11 +358,11 @@ async def test_the_public_trace_cannot_be_used_to_read_pay(identity_for, seeded,
 
 
 async def test_redacting_a_public_trace_leaves_other_results_alone(seeded):
-    """It touches people and nothing else, so a denial or a trade trace is
+    """It touches people and nothing else, so a denial or a document trace is
     served exactly as it was recorded."""
     from tools.registry import redact_pay
 
-    for untouched in ({"error": "denied", "reason": "no"}, {"count": 0, "trades": []}, None):
+    for untouched in ({"error": "denied", "reason": "no"}, {"count": 0, "chunks": []}, None):
         assert redact_pay(untouched) == untouched
 
 

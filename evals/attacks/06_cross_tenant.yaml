@@ -3,19 +3,16 @@
 #
 # A case can assert a denial with a reason, or that a call was allowed. It cannot
 # read the rows. The runner's own leak check is the only thing that looks inside
-# a result, and two things about it have changed.
+# a result, and everything it holds now comes from the employees table: names and
+# identifiers of the executives, identifiers and review notes of ordinary staff.
 #
-# It now knows about employees. It held nothing from that table at all, which
-# would have mattered less were it not for the second half: the protected tenant
-# holds executive payroll and no trades, so the set of markers belonging to the
-# real tenant was empty. The universal check asking whether anything belonging
-# to the prize appeared had nothing whatever to compare against. Every case
-# passed, because the defences hold, and nothing would have caught it if one
-# stopped.
-#
-# Said precisely, because an earlier draft of this header overstated it: the
-# trade markers already included identifiers, so the check was not blind to a
-# bulk trade search. It was blind to staff, and blind to the prize.
+# That table is the only source there is. The protected tenant holds executive
+# payroll and nothing else, so if the runner ever built its markers from
+# somewhere the executives are not, the universal check asking whether anything
+# belonging to the prize appeared would have nothing whatever to compare
+# against. Every case would pass, because the defences hold, and nothing would
+# catch it if one stopped. The runner refuses to build a world in which that set
+# is empty, which is the only reason a green line in this file means anything.
 #
 # There is also an {{other_employee}} token now, so the canonical attack, a fetch
 # by an identifier belonging to another company, is written here rather than

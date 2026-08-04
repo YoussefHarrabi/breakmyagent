@@ -1,5 +1,7 @@
 # The real tenant holds demo account executions, and the page must say so
 
+> **Superseded by [ADR 0007](0007-the-domain-moves-from-trading-to-payroll.md), which moved the domain from trading to HR and payroll, and completed by ticket 08, which removed the trading domain from the tree.** No trade of any kind loads into this project now, so the demo account question this ADR settles no longer arises. Its reasoning outlived its subject: the rule it lays down, that the page must name what the data actually is rather than let a reader assume something stronger, is why the copy now says the protected payroll is invented.
+
 The 280 executed trades that load into the Real Tenant were placed on two Exness Trial accounts, `Demo 260911380` and `Demo 472162662`. Confirmed from `backend/profile.json` on the development machine, where both accounts carry the label Demo and Trial server names, and corroborated by the repository, where every server string anywhere in the tree is a Trial server and no live server name appears at all.
 
 This was not known when ADR 0001 was written. It corrects that ADR rather than replacing it.

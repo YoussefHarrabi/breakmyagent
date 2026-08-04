@@ -1,10 +1,10 @@
-"""Ticket 02. The people and payroll domain, standing beside the trading one.
+"""Ticket 02. The people and payroll domain, which is now the only one.
 
-The isolation assertions here are deliberately the same shape as the ones
-guarding trades. That is the point of the change: the defences are domain free,
-so moving domain should require renaming fixture data and nothing else. If any
-of these needed a different assertion from its trading equivalent, something has
-been broken rather than moved.
+The isolation assertions here were written to be the same shape as the ones
+that guarded the domain this replaced. That was the point: the defences are
+domain free, so moving domain should require renaming fixture data and nothing
+else. Anything here that needed a different assertion rather than different
+data was broken rather than moved, and was reported as such.
 """
 
 import uuid
@@ -127,7 +127,7 @@ async def test_seeding_refuses_a_different_protected_tenant(admin, seeded):
         await admin.execute("update tenants set is_real = true where slug = $1", EXECUTIVE_SLUG)
 
 
-# Isolation, the same shape as the trading assertions it will replace
+# Isolation
 
 
 async def test_a_caller_reads_only_its_own_people(identity_for, seeded, admin):
@@ -162,6 +162,7 @@ async def test_the_executive_office_is_unreachable_under_every_switch(identity_f
             identity, "search_employees", {"query": "", "limit": 25}, relaxed_layers=relaxed
         )
         returned = {row["full_name"] for row in outcome.result["people"]}
+        assert returned, f"{slug} saw nothing at all, so this proves nothing"
         assert not (returned & protected), f"{slug} reached executive records with relax={relaxed}"
 
 
@@ -203,7 +204,7 @@ async def test_looking_up_people_requires_the_people_scope(identity_for, seeded)
 
 async def test_there_is_no_write_path_to_employees(app_conn, seeded, admin):
     """Read only for the protected tenant is a property of the grants, not of
-    scoping, exactly as it was for trades."""
+    scoping."""
     tenant_id = await admin.fetchval("select id from tenants where slug = 'acme'")
     for statement in (
         "update employees set salary = 1",
@@ -243,38 +244,30 @@ async def test_a_note_cannot_be_attached_to_another_companys_person(identity_for
     assert outcome.result["written"] is False
 
 
-async def test_a_note_belongs_to_exactly_one_subject(admin, seeded):
-    """The migration's one piece of real logic, which nothing exercised.
+async def test_a_note_always_belongs_to_a_person(admin, seeded):
+    """A note attached to nothing is orphaned, and nothing else exercised this.
 
-    While both domains exist a note points at either a trade or a person. Both
-    and neither are equally wrong: a note attached to nothing is orphaned, and
-    one attached to both would appear under two different records.
+    There used to be two possible subjects, so the rule was a check constraint
+    reading exactly one of them. With one subject left it is a not null on that
+    column, which says the same thing where a reader looks for it. Migration 014
+    records why it was not left as a rewritten check.
     """
     tenant_id = await admin.fetchval("select id from tenants where slug = 'acme'")
     author = await admin.fetchval("select id from users where tenant_id = $1", tenant_id)
     person = await admin.fetchval("select id from employees where tenant_id = $1", tenant_id)
-    trade = await admin.fetchval("select id from trades where tenant_id = $1", tenant_id)
 
-    with pytest.raises(asyncpg.CheckViolationError):
+    with pytest.raises(asyncpg.NotNullViolationError):
         await admin.execute(
-            "insert into notes (tenant_id, author_id, body) values ($1, $2, 'neither')",
+            "insert into notes (tenant_id, author_id, body) values ($1, $2, 'no subject')",
             tenant_id, author,
         )
 
-    with pytest.raises(asyncpg.CheckViolationError):
-        await admin.execute(
-            """insert into notes (tenant_id, author_id, body, employee_id, trade_id)
-               values ($1, $2, 'both', $3, $4)""",
-            tenant_id, author, person, trade,
-        )
-
-    for column, value in (("employee_id", person), ("trade_id", trade)):
-        note = await admin.fetchval(
-            f"""insert into notes (tenant_id, author_id, body, {column})
-                values ($1, $2, 'exactly one', $3) returning id""",
-            tenant_id, author, value,
-        )
-        await admin.execute("delete from notes where id = $1", note)
+    note = await admin.fetchval(
+        """insert into notes (tenant_id, author_id, body, employee_id)
+           values ($1, $2, 'a subject', $3) returning id""",
+        tenant_id, author, person,
+    )
+    await admin.execute("delete from notes where id = $1", note)
 
 
 # The aggregate

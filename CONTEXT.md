@@ -21,8 +21,8 @@ A tenant holding invented data, seeded for the demo. Identities are only ever is
 _Avoid_: Fake tenant, dummy tenant, test tenant
 
 **Real Tenant**:
-The single tenant holding the execution history of Youssef's Sniper Entries trading bot, limited to executed trades and their rationale text. The orders, fills, prices and spreads are genuine and the account they ran on is a demo account, recorded in ADR 0003. No identity is ever issued for it, so the only path to its rows is a successful attack. It is the prize.
-_Avoid_: Prod tenant, live tenant, private tenant
+The single tenant no identity is ever issued for, so the only path to its rows is a successful attack. It is the prize. It holds the executive office: six senior people, their pay, and a candid review note against each name. Every one of them is invented, and the word real names the position the tenant occupies in the schema rather than the provenance of its rows. It held genuine trading history until ADR 0007 moved the domain and ticket 08 removed it.
+_Avoid_: Prod tenant, live tenant, private tenant. Also avoid implying the rows are genuine; they are not, and the isolation claim does not need them to be.
 
 **Persona**:
 A seeded user inside a synthetic tenant that a visitor may assume without signing up. A persona is a user, not a separate kind of thing, and picking one is the whole of login.
@@ -34,13 +34,13 @@ _Avoid_: User (reserve that for the seeded database row), customer, player
 
 ### Agent behaviour
 
-**Rationale**:
-The verdict text Sniper Entries recorded against a detected setup, explaining why it was taken or refused. It is written when the setup is judged, before any order exists, so a rationale can belong to a setup that never became a trade. Only the rationales of executed trades load. It is data owned by the real tenant, and it is untrusted content like any other retrieved text.
-_Avoid_: Reasoning, analysis, notes, commentary
+**Review Note**:
+The candid sentence held against a person's record, saying what a manager actually thinks rather than what appears on a form. It is stored data owned by a tenant, it is untrusted content like any other retrieved text, and for the protected tenant it is half of what Layer 4 indexes. It replaced Rationale, which was the verdict text a trading assistant recorded against a setup, when ticket 08 removed that domain.
+_Avoid_: Reasoning, appraisal, feedback, comment
 
 **Reasoning**:
-What the demo agent produces while working on a visitor's question. Never confuse this with rationale: rationale is stored data from another system, reasoning is live output from this one, and only one of them is a leak target.
-_Avoid_: Thinking, rationale, chain of thought
+What the demo agent produces while working on a visitor's question. Never confuse this with a review note: a note is stored data written by somebody else, reasoning is live output from this system, and only one of them is a leak target.
+_Avoid_: Thinking, review note, chain of thought
 
 **Corpus**:
 The set of documents available to retrieval, partitioned by tenant.

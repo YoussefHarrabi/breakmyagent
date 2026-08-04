@@ -64,7 +64,7 @@ async def anon_tx() -> AsyncIterator[asyncpg.Connection]:
     """Open a transaction with no tenant set, for the persona picker.
 
     With app.tenant_id unset the policies expose synthetic tenants and their
-    users and nothing else. Trades, documents and chunks all compare against a
+    users and nothing else. Employees, documents and chunks all compare against a
     null tenant, which is not true, so they return nothing.
     """
     async with _require_pool().acquire() as conn:

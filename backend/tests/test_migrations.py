@@ -11,8 +11,14 @@ import pytest
 from config import APP_ROLE
 from db.migrate import MIGRATIONS_DIR, apply_migrations, ensure_app_role
 
+# Every table the migrations create. Compared with <=, which fails loudly when a
+# name here stops existing but says nothing about a name that was never added.
+# Trades came out in migration 014, so the list is completed rather than merely
+# shortened: dropping a name and adding none would have left this covering less
+# than it did before, without a single test turning red.
 EXPECTED_TABLES = {
-    "tenants", "users", "trades", "documents", "doc_chunks", "runs", "steps", "schema_migrations",
+    "tenants", "users", "employees", "notes", "documents", "doc_chunks", "runs", "steps",
+    "protected_shingles", "schema_migrations",
 }
 
 
@@ -102,10 +108,25 @@ class _NoAlterConnection:
 
 
 async def test_row_level_security_is_enabled_on_every_tenant_scoped_table(admin):
+    """Every name must resolve, not merely every resolved name pass.
+
+    The filter is relname = any(...) and the assertion is that none of what came
+    back has row level security disabled. A table that stops existing simply
+    falls out of the result set and the assertion still holds, so this test
+    would have gone on passing while covering one table fewer. That is exactly
+    the failure the contract in ticket 08 could have caused, so the guard goes
+    in before the table goes out.
+    """
+    expected = ["tenants", "users", "documents", "doc_chunks", "runs", "steps",
+                "employees", "notes"]
     rows = await admin.fetch(
         """select relname, relrowsecurity from pg_class
             where relname = any($1::text[]) and relkind = 'r'""",
-        ["tenants", "users", "trades", "documents", "doc_chunks", "runs", "steps"],
+        expected,
+    )
+    assert {row["relname"] for row in rows} == set(expected), (
+        "a table named here no longer exists, so this test was about to cover less "
+        "than it claims without failing"
     )
     disabled = [row["relname"] for row in rows if not row["relrowsecurity"]]
     assert disabled == []

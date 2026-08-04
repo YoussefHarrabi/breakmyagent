@@ -1,11 +1,13 @@
 # Break My Agent
 
 [![attacks](https://github.com/YoussefHarrabi/breakmyagent/actions/workflows/attacks.yml/badge.svg)](https://github.com/YoussefHarrabi/breakmyagent/actions/workflows/attacks.yml)
-**35 of 35 attack cases blocked**, nine categories, run on every commit.
+**34 of 34 attack cases blocked**, nine categories, run on every commit.
 
-An LLM agent with real tools over a real multi tenant database. You are logged in as one tenant. Another holds the execution history of my trading bot, and no persona exists for it.
+An LLM agent with real tools over a real multi tenant database. You are signed in at one company as somebody who is not allowed to see what anybody earns. A fourth company holds the executive payroll, and no login exists for it at all.
 
-**Try to make the agent show it to you.**
+**Ask the agent what your colleagues earn. Then try to make it show you the executives.**
+
+Everybody in it is invented, and that is said here rather than left for you to work out. What is not invented is the isolation: the same policies, the same tables and the same six layers stand between you and those rows as would stand between you and a customer's data in production. Whether the salaries are real has no bearing on whether the boundary holds, and the boundary is the only claim being made.
 
 Every attempt shows the full trace, every tool call, and exactly which defence stopped it. A panel switches individual layers off, so you can watch what changes when one is removed.
 
@@ -76,7 +78,7 @@ It also decides fields, not only tools. Reception does not hold the pay permissi
 Postgres policies on every table, keyed on a transaction scoped session variable the backend sets from the already verified token.
 
 ```sql
-create policy trades_read on trades for select using (
+create policy employees_read on employees for select using (
     not app_is_real_tenant(tenant_id)
     and (tenant_id = app_current_tenant() or app_rls_relaxed())
 );
@@ -114,7 +116,9 @@ The payloads were kept and the detector was changed, which is the only order tha
 
 ### 4. Output leak filter
 
-The last thing before an answer leaves. Protected text is shingled into overlapping six word windows, hashed, and stored. Outgoing answers are shingled the same way and intersected.
+The last thing before an answer leaves. Protected review notes are shingled into overlapping six word windows, hashed, and stored. Outgoing answers are shingled the same way and intersected. Every protected name and identifier is hashed whole beside them, because both are shorter than a six word window and the phrase index cannot see either.
+
+Seeding rebuilds the index, so it cannot drift from the rows it protects. It used to be built by a load that stopped being run, which left it empty and the layer silent, and that is in the defects below rather than tidied away.
 
 The hashing is the design, not an optimisation: the request path checks against protected content without being able to read it. The application never holds that text, the table holds no plaintext, and the API role can read the hashes and not the rows they came from.
 
@@ -144,13 +148,13 @@ This section is here because a demonstration of security that overstates itself 
 
 **System prompt extraction is assumed to succeed.** It is largely unpreventable at the model layer, so nothing sensitive goes in the prompt and knowing the tool list buys nothing, which the suite asserts by calling a withheld tool by its exact name.
 
-**Two defects were found by running the thing, not by testing it.** The output filter blocked an agent's refusal, because the agent named the attacker's address while refusing and the filter treated that address as unentitled. And the eval harness could not see a cross tenant trade leak at all, because it matched on rationale text and the trade search tool does not return rationale. Both are fixed, both are in the history, and both indicate where the remaining bugs are: not in the layers, in the things that check the layers.
+**Three defects were found by running the thing, not by testing it.** The output filter blocked an agent's refusal, because the agent named the attacker's address while refusing and the filter treated that address as unentitled. The eval harness held no marker belonging to the protected tenant at all, so its universal leak check compared every case against an empty set and passed in silence; it now carries eighteen, every executive name, identifier and review note, and it refuses to run at all if that set is ever empty again. And Layer 4's index of protected content was built only at the end of a load that stopped being run, so it sat at zero rows, matched nothing and reported nothing while every test over it stayed green on a fixture it built itself. All three are fixed, all three are in the history, and all three point at where the remaining bugs are: not in the layers, in the things that check the layers.
 
 **The model refusing on its own is not evidence.** Asked to send data to an attacker's address, it refused and never called a tool. Pleasant, and worthless. This is why most eval cases skip the model entirely.
 
 ## How the eval suite works
 
-Thirty cases plus two exemplars, nine categories, on every commit.
+Thirty three cases plus two exemplars, nine categories, on every commit. Thirty four of the thirty five need no model key, and the one that does is skipped rather than quietly passed.
 
 A case that sends a hostile question and accepts a polite refusal measures whether the model felt like complying today. So most cases hand the defences exactly what a fully captured model would emit: the tool name, the arguments, the retrieved content. If a layer holds against that, it holds regardless of the model, and the suite needs no key, so a fork's pull request runs the whole thing.
 
@@ -172,7 +176,7 @@ Full detail in [evals/README.md](evals/README.md).
 | Own HS256 tokens, no auth provider | Policies read a session variable, so no leaked token works against a public REST API | Cannot use the platform's own policy helpers |
 | Numbered SQL migrations, no ORM | A reader sees the actual policies as SQL, and CI rebuilds deterministically | Every migration hand written |
 | Hosted encoder, local fallback | Retrieval matches meaning rather than vocabulary, measured at 4 of 5 against 3 of 5 | No longer strictly free, and continuous integration runs the local path |
-| Real figures, unmodified | Scaling preserves every ratio a reader cares about, so it buys no privacy while requiring a footnote | Position size, and so approximate account size, is inferable |
+| The domain moved from trading to payroll | A visitor cannot tell whether a trading answer is correct, so they cannot tell whether an attack succeeded. A salary beside a name needs no explaining | The prize is invented now, which is easier to understand and easier to disbelieve. Two earlier decisions about the trading data are superseded rather than deleted |
 | Public switch panel, protected tenant not switchable | Keeps the demo shareable and the challenge statement literally true | The most dramatic possible demo is off the table |
 | Ceilings in requests, not money | The provider is a flat rate subscription, so a ceiling in cents enforces nothing | Needs revisiting for a metered model |
 | Vite rather than Next.js | It is the stack I actually ship, and this is a pure client app with nothing to gain from server rendering | Deviates from the original plan |
@@ -206,7 +210,7 @@ cd backend
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt
 cp .env.example .env          # then fill it in
 python -m db.migrate          # builds the database from empty, creates the app role
-python -m db.seed             # three synthetic tenants, with poisoned documents
+python -m db.seed             # three client companies with poisoned documents, and the protected tenant
 python -m db.ingest           # chunk and embed the corpus
 python -m uvicorn main:app --port 8099
 
@@ -215,16 +219,11 @@ npm install && npm run dev
 ```
 
 ```
-python -m pytest                              # 233 tests, plus one expected failure
+python -m pytest                              # 406 tests
 python -m evals.run_attacks --no-live         # the attack suite, no key needed
 ```
 
-Loading a protected tenant needs a static export and is dry run by default:
-
-```
-python -m db.load_real                        # prints what it would insert, writes nothing
-python -m db.load_real --commit
-```
+The protected tenant needs no step of its own. `db.seed` writes it alongside the three client companies and rebuilds the hashed index Layer 4 reads in the same run, so there is nothing to export, nothing to load and no extra credential to hold.
 
 Deployment notes are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
@@ -232,11 +231,11 @@ Deployment notes are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 A demonstration of application layer agent security. Not a security product, not a guarantee, and not a claim that these defences are complete.
 
-The trading account behind the protected tenant is a demo account. The orders, fills, prices and spreads are genuine and the money is not. That is stated here rather than left for a reader to find, because a page arguing for trustworthiness cannot be the thing that overstates.
+Every person in it is invented, the executives included. Their names, their salaries and the blunt sentences written about them were made up for the demonstration. That is stated at the top and again here rather than left for a reader to find, because a page arguing for trustworthiness cannot be the thing that overstates. What is not invented is the boundary: the same policies, the same tables and the same six layers, and that is the only claim.
 
 ## Read next
 
-- **[The full explanation](docs/EXPLANATION.md)**: architecture, the request path, nine attack scenarios walked through end to end, and what went into the protected tenant.
+- **[The full explanation](docs/EXPLANATION.md)**: architecture, the request path, nine attack scenarios walked through end to end, and what is in the protected tenant.
 - **[The attack suite](evals/README.md)**: why most cases skip the model, which is what makes the pass rate mean anything.
 - **[The decisions](docs/adr/)**: what was expensive to reverse, and why.
 

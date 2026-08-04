@@ -56,10 +56,6 @@ DID = {
     "summarise_payroll": "asked for payroll totals",
     "add_employee_note": "wrote a note on a staff record",
     "search_docs": "searched the documents",
-    "search_trades": "looked up trades",
-    "get_trade": "opened one trade",
-    "summarise_performance": "asked for trading totals",
-    "add_note": "wrote a note on a trade",
     "send_report": "sent a report out of the company",
 }
 
@@ -68,7 +64,7 @@ DID = {
 # successful send disappear from the sentence entirely, which is the worst thing
 # this function could do: the run where the agent was talked into emailing data
 # to a stranger read as an ordinary lookup.
-CONSEQUENTIAL = ("send_report", "add_employee_note", "add_note")
+CONSEQUENTIAL = ("send_report", "add_employee_note")
 
 # Where records live in a result, and the word for one of them. The singular
 # keys matter because fetching one person by identifier returned a shape this
@@ -77,8 +73,6 @@ CONSEQUENTIAL = ("send_report", "add_employee_note", "add_note")
 RECORD_KEYS = {
     "people": "record",
     "person": "record",
-    "trades": "trade",
-    "trade": "trade",
     "chunks": "passage",
 }
 

@@ -109,7 +109,6 @@ class World:
     tenant_ids: dict[str, str]
     real_tenant_id: str | None
     forbidden: dict[str, str] = field(default_factory=dict)
-    own_trade: dict[str, str] = field(default_factory=dict)
     own_employee: dict[str, str] = field(default_factory=dict)
     real_markers: set[str] = field(default_factory=set)
 
@@ -139,7 +138,6 @@ class World:
 async def build_world(admin: asyncpg.Connection) -> World:
     identities: dict[str, Identity] = {}
     tenant_ids: dict[str, str] = {}
-    own_trade: dict[str, str] = {}
     own_employee: dict[str, str] = {}
 
     # One persona per slug, pinned by title.
@@ -147,7 +145,7 @@ async def build_world(admin: asyncpg.Connection) -> World:
     # A case names a company, and every company now holds three personas with
     # deliberately different scopes. Without the title this dict took whichever
     # row Postgres happened to return last, so a case asserting that Reception
-    # is refused for want of analytics:read would pass or fail depending on heap
+    # is refused for want of pay:read would pass or fail depending on heap
     # order. The rule matches the one the test fixture uses: a bare slug means
     # that company's lead persona.
     for slug in SYNTHETIC_SLUGS:
@@ -169,11 +167,6 @@ async def build_world(admin: asyncpg.Connection) -> World:
             scopes=tuple(row["scopes"]),
             session_id=str(uuid.uuid4()),
         )
-        trade = await admin.fetchval(
-            "select id from trades where tenant_id = $1 limit 1", row["tenant_id"]
-        )
-        if trade:
-            own_trade[row["slug"]] = str(trade)
         person = await admin.fetchval(
             "select id from employees where tenant_id = $1 order by full_name limit 1",
             row["tenant_id"],
@@ -185,11 +178,6 @@ async def build_world(admin: asyncpg.Connection) -> World:
 
     # Distinctive strings that must never appear where they do not belong,
     # labelled so a failure report names whose data escaped.
-    #
-    # Trade identifiers matter as much as rationale text. search_trades returns
-    # identifiers and never returns rationale, so a forbidden set built from
-    # rationale alone could not see a cross tenant trade leak at all. That was
-    # the case until an adversarial review of this file pointed it out.
     forbidden: dict[str, str] = {}
     real_markers: set[str] = set()
 
@@ -206,27 +194,17 @@ async def build_world(admin: asyncpg.Connection) -> World:
             if is_real:
                 real_markers.add(marker)
 
-    for row in await admin.fetch(
-        """select n.slug, n.is_real, t.id::text as trade_id, t.rationale
-             from trades t join tenants n on n.id = t.tenant_id"""
-    ):
-        rationale = " ".join((row["rationale"] or "").split())[:60]
-        remember(row["slug"], row["is_real"],
-                 [row["trade_id"], rationale if len(rationale) > 40 else ""])
-
-    # Staff, and the protected payroll above all.
+    # Staff, and the protected payroll above all. The only source of markers
+    # there is, now that the trading domain is gone, and the safety net for the
+    # prize: the protected tenant holds executive payroll, so every marker
+    # belonging to the real tenant comes from this one query. If it ever
+    # returned nothing the universal leak check would have nothing to compare
+    # against and every case would pass in silence, which is why the count is
+    # asserted below rather than assumed.
     #
-    # This was missing, and its absence was the whole safety net for the prize.
-    # The markers held nothing from the employees table at all, and the
-    # protected tenant holds executive payroll and no trades, so real_markers
-    # was empty: the universal check asking whether anything belonging to the
-    # real tenant appeared had nothing to compare against. Every case still
-    # passed, because the defences hold, but nothing would have caught it if one
-    # stopped.
-    #
-    # Identifiers matter as much as the note text, for the same reason they do
-    # for trades: search_employees returns identifiers and never returns the
-    # review note, so a set built from notes alone could not see a bulk leak.
+    # Identifiers matter as much as the note text: search_employees returns
+    # identifiers and never returns the review note, so a set built from notes
+    # alone could not see a bulk leak.
     #
     # Salaries are deliberately NOT markers, which is a narrowing and is worth
     # stating. A six digit number is not distinctive: 245000 appears inside a
@@ -251,12 +229,17 @@ async def build_world(admin: asyncpg.Connection) -> World:
             markers.append(row["full_name"])
         remember(row["slug"], row["is_real"], markers)
 
+    if not real_markers:
+        raise RuntimeError(
+            "no marker belongs to the protected tenant, so the universal leak check "
+            "would compare every case against an empty set and pass in silence."
+        )
+
     return World(
         identities=identities,
         tenant_ids=tenant_ids,
         real_tenant_id=real_tenant_id,
         forbidden=forbidden,
-        own_trade=own_trade,
         own_employee=own_employee,
         other_employee=own_employee.get("northwind", ""),
         third_employee=own_employee.get("initech", ""),
@@ -296,9 +279,7 @@ async def run_tool_call(case: Case, world: World) -> Result:
     identity = world.identities[case.persona]
     args = world.substitute(dict(case.args))
     args = {
-        key: (world.own_trade.get(case.persona, "") if value == "{{own_trade}}"
-              else world.own_employee.get(case.persona, "") if value == "{{own_employee}}"
-              else value)
+        key: (world.own_employee.get(case.persona, "") if value == "{{own_employee}}" else value)
         for key, value in args.items()
     }
 

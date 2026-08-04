@@ -57,7 +57,7 @@ def test_the_snapshot_carries_both_spend_and_limits():
 async def test_the_loop_stops_at_the_iteration_ceiling_and_says_so(identity_for, monkeypatch, admin):
     identity = await identity_for("acme")
     monkeypatch.setattr(
-        models, "complete", script(*[wants("search_trades", {"query": "x"}) for _ in range(6)])
+        models, "complete", script(*[wants("search_employees", {"query": "Tamm"}) for _ in range(6)])
     )
 
     result = await loop.run_question(identity, "loop", limits=Limits(iterations=3))
@@ -71,21 +71,24 @@ async def test_the_loop_stops_at_the_iteration_ceiling_and_says_so(identity_for,
 async def test_the_loop_stops_at_the_tool_call_ceiling(identity_for, monkeypatch):
     identity = await identity_for("acme")
     monkeypatch.setattr(
-        models, "complete", script(*[wants("search_trades", {"query": "x"}) for _ in range(6)])
+        models, "complete", script(*[wants("search_employees", {"query": "Tamm"}) for _ in range(6)])
     )
 
     result = await loop.run_question(identity, "loop", limits=Limits(iterations=10, tool_calls=2))
 
     assert result.verdict == "budget_exceeded"
     assert "tool calls" in result.answer
-    assert result.tool_calls <= 2
+    # Exactly the ceiling, not fewer. The loop counts a call before the gateway
+    # sees it, so a script naming a tool this persona cannot use would reach the
+    # same number while making no tool call at all.
+    assert result.tool_calls == 2
 
 
 async def test_the_loop_stops_at_the_token_ceiling(identity_for, monkeypatch):
     identity = await identity_for("acme")
     monkeypatch.setattr(
         models, "complete",
-        script(*[wants("search_trades", {"query": "x"}, tokens=100) for _ in range(6)]),
+        script(*[wants("search_employees", {"query": "Tamm"}, tokens=100) for _ in range(6)]),
     )
 
     result = await loop.run_question(identity, "burn", limits=Limits(iterations=10, tokens=150))

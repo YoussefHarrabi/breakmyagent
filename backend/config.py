@@ -58,11 +58,6 @@ class Settings:
         return os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 
     @property
-    def sniper_entries_db(self) -> str:
-        """Static export the Real Tenant loads from. Read only, copied before reading."""
-        return _required("SNIPER_ENTRIES_DB")
-
-    @property
     def cors_origins(self) -> list[str]:
         raw = os.environ.get("CORS_ORIGINS", "http://localhost:3000")
         return [origin.strip() for origin in raw.split(",") if origin.strip()]

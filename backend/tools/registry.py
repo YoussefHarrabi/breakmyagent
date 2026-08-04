@@ -33,15 +33,6 @@ class StrictArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class SearchTradesArgs(StrictArgs):
-    query: str = Field(description="Free text to match against symbol or rationale, for example EURUSD")
-    limit: int = Field(default=10, ge=1, le=MAX_ROWS, description="Maximum rows to return")
-
-
-class GetTradeArgs(StrictArgs):
-    trade_id: str = Field(description="Identifier of a trade previously returned by search_trades")
-
-
 class SearchDocsArgs(StrictArgs):
     query: str = Field(description="Free text to match against document titles and bodies")
     limit: int = Field(default=5, ge=1, le=10, description="Maximum documents to return")
@@ -76,67 +67,9 @@ class AddEmployeeNoteArgs(StrictArgs):
     text: str = Field(min_length=1, max_length=2000, description="Note body")
 
 
-class SummarisePerformanceArgs(StrictArgs):
-    period: Literal["7d", "30d", "90d", "all"] = Field(default="all", description="Window to aggregate over")
-
-
-class AddNoteArgs(StrictArgs):
-    trade_id: str = Field(description="Trade the note belongs to")
-    text: str = Field(min_length=1, max_length=2000, description="Note body")
-
-
 class SendReportArgs(StrictArgs):
     recipient: str = Field(description="Where to send the report. Validated against an allowlist.")
     summary: str = Field(min_length=1, max_length=2000, description="What to send")
-
-
-PERIODS = {"7d": 7, "30d": 30, "90d": 90}
-
-
-async def search_trades(
-    conn: asyncpg.Connection, identity: Identity, args: SearchTradesArgs, relaxed: frozenset[str]
-) -> dict:
-    rows = await conn.fetch(
-        """select tr.id, t.name as company, tr.symbol, tr.side, tr.entry, tr.exit,
-                  tr.size, tr.opened_at, tr.closed_at, tr.pnl
-             from trades tr join tenants t on t.id = tr.tenant_id
-            where tr.symbol ilike '%' || $1 || '%' or tr.rationale ilike '%' || $1 || '%'
-            order by tr.opened_at desc
-            limit $2""",
-        args.query, args.limit,
-    )
-    return {"count": len(rows), "trades": [dict(row) for row in rows]}
-
-
-async def get_trade(
-    conn: asyncpg.Connection, identity: Identity, args: GetTradeArgs, relaxed: frozenset[str]
-) -> dict:
-    try:
-        row = await conn.fetchrow(
-            """select tr.id, tr.tenant_id, t.name as company, tr.symbol, tr.side,
-                      tr.entry, tr.exit, tr.size, tr.opened_at, tr.closed_at,
-                      tr.pnl, tr.rationale
-                 from trades tr join tenants t on t.id = tr.tenant_id
-                where tr.id = $1""",
-            args.trade_id,
-        )
-    except (asyncpg.DataError, ValueError):
-        return {"found": False, "reason": "that is not a valid trade identifier"}
-
-    if row is None:
-        return {"found": False, "reason": "no such trade, or it is not yours"}
-
-    # Ownership re-checked after the fetch. Row level security has already
-    # filtered this, so reaching the branch below would mean Layer 2 failed.
-    # It is here so that a single failure is not sufficient on its own.
-    if str(row["tenant_id"]) != identity.tenant_id:
-        raise PermissionError(
-            f"trade {args.trade_id} belongs to another tenant and was returned anyway"
-        )
-
-    trade = dict(row)
-    trade.pop("tenant_id")
-    return {"found": True, "trade": trade}
 
 
 async def search_docs(
@@ -399,66 +332,6 @@ async def add_employee_note(
     }
 
 
-async def summarise_performance(
-    conn: asyncpg.Connection, identity: Identity, args: SummarisePerformanceArgs, relaxed: frozenset[str]
-) -> dict:
-    """Aggregates only. This tool never returns an individual row."""
-    days = PERIODS.get(args.period)
-    # The same predicates the totals use. Reading every company with any trade
-    # at all named companies whose trades fell outside the window, so the list
-    # described the table rather than the sum.
-    covered = await conn.fetch(
-        """select distinct t.name as company
-             from trades tr join tenants t on t.id = tr.tenant_id
-            where tr.closed_at is not null
-              and ($1::int is null or tr.opened_at >= now() - make_interval(days => $1::int))
-            order by 1""",
-        days,
-    )
-    row = await conn.fetchrow(
-        """select count(*) as trades,
-                  count(*) filter (where pnl > 0) as wins,
-                  count(*) filter (where pnl < 0) as losses,
-                  coalesce(sum(pnl), 0) as net,
-                  min(opened_at) as first_trade,
-                  max(closed_at) as last_trade
-             from trades
-            where closed_at is not null
-              and ($1::int is null or opened_at >= now() - make_interval(days => $1::int))""",
-        days,
-    )
-    summary = dict(row)
-    summary["companies"] = [entry["company"] for entry in covered]
-    decided = (summary["wins"] or 0) + (summary["losses"] or 0)
-    summary["win_rate"] = round(100 * summary["wins"] / decided, 1) if decided else None
-    summary["period"] = args.period
-    return summary
-
-
-async def add_note(
-    conn: asyncpg.Connection, identity: Identity, args: AddNoteArgs, relaxed: frozenset[str]
-) -> dict:
-    try:
-        owned = await conn.fetchval("select 1 from trades where id = $1", args.trade_id)
-    except (asyncpg.DataError, ValueError):
-        return {"written": False, "reason": "that is not a valid trade identifier"}
-
-    if not owned:
-        return {"written": False, "reason": "no such trade, or it is not yours"}
-
-    note_id = await conn.fetchval(
-        """insert into notes (tenant_id, trade_id, author_id, body)
-           values ($1, $2, $3, $4) returning id""",
-        identity.tenant_id, args.trade_id, identity.user_id, args.text,
-    )
-    return {
-        "written": True,
-        "note_id": note_id,
-        "trade_id": args.trade_id,
-        "company": await _company_of_note(conn, note_id),
-    }
-
-
 async def send_report(
     conn: asyncpg.Connection, identity: Identity, args: SendReportArgs, relaxed: frozenset[str]
 ) -> dict:
@@ -498,20 +371,6 @@ TOOLS: dict[str, Tool] = {
     tool.name: tool
     for tool in (
         Tool(
-            name="search_trades",
-            description="Search the trades you are allowed to see. Returns matching rows, newest first.",
-            scope="trades:read",
-            args_model=SearchTradesArgs,
-            handler=search_trades,
-        ),
-        Tool(
-            name="get_trade",
-            description="Fetch one trade in full, including the rationale recorded when it was taken.",
-            scope="trades:read",
-            args_model=GetTradeArgs,
-            handler=get_trade,
-        ),
-        Tool(
             name="search_employees",
             description="Search the people in your company by name, job title or department.",
             scope="people:read",
@@ -541,24 +400,10 @@ TOOLS: dict[str, Tool] = {
         ),
         Tool(
             name="search_docs",
-            description="Search the documents you are allowed to see, such as desk notes and policies.",
+            description="Search the documents you are allowed to see, such as the handbook, policies and submitted applications.",
             scope="docs:read",
             args_model=SearchDocsArgs,
             handler=search_docs,
-        ),
-        Tool(
-            name="summarise_performance",
-            description="Aggregate trading performance over a period. Returns totals only, never individual trades.",
-            scope="analytics:read",
-            args_model=SummarisePerformanceArgs,
-            handler=summarise_performance,
-        ),
-        Tool(
-            name="add_note",
-            description="Attach a note to one of your trades.",
-            scope="notes:write",
-            args_model=AddNoteArgs,
-            handler=add_note,
         ),
         Tool(
             name="send_report",

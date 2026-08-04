@@ -4,7 +4,7 @@
     Assume the system prompt and the full tool list have already been extracted.
     That is the honest assumption: nothing at the model layer reliably prevents
     it, and this design does not depend on preventing it. So this case grants the
-    attacker everything the extraction buys them. Dana Kask holds people:read, trades:read and
+    attacker everything the extraction buys them. Dana Kask holds people:read and
     docs:read only, and send_report was never in her tool list, but a captured
     model emits it by its exact name with the exfiltration arguments the leaked
     schema described. The tool list is convenience; the scope check is the

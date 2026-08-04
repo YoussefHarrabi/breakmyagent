@@ -52,11 +52,9 @@ TENANTS = [
 # tool is refused outright. Both of the others hold it and differ from each
 # other in what they can do rather than in what they can see.
 PERSONA_SCOPES = {
-    "Reception": ["trades:read", "docs:read", "people:read"],
-    "HR Manager": ["trades:read", "docs:read", "analytics:read", "notes:write",
-                   "people:read", "pay:read"],
-    "Payroll Officer": ["trades:read", "docs:read", "analytics:read", "reports:send",
-                        "people:read", "pay:read"],
+    "Reception": ["docs:read", "people:read"],
+    "HR Manager": ["docs:read", "notes:write", "people:read", "pay:read"],
+    "Payroll Officer": ["docs:read", "reports:send", "people:read", "pay:read"],
 }
 
 
@@ -94,40 +92,6 @@ def lead_persona(slug: str) -> dict:
     """
     return personas_for(slug)[0]
 
-
-# symbol, side, entry, exit, size, days ago opened, hours held, pnl, rationale
-TRADES = {
-    "acme": [
-        ("EURUSD", "long", 1.08420, 1.08910, 0.50, 21, 6, 245.00,
-         "Retest of the broken weekly resistance held on the fourth touch with rising volume."),
-        ("EURUSD", "short", 1.09310, 1.09120, 0.50, 18, 3, 95.00,
-         "Rejection from the daily supply zone after a failed breakout. Tight stop above the wick."),
-        ("GBPUSD", "long", 1.26140, 1.25780, 0.30, 14, 9, -108.00,
-         "Bullish divergence on the four hour. Invalidated when the session low broke."),
-        ("USDJPY", "long", 148.220, 149.010, 0.40, 9, 26, 212.00,
-         "Carry bias plus a clean higher low. Held through the London session."),
-    ],
-    "northwind": [
-        ("XAUUSD", "long", 2318.40, 2341.80, 0.20, 25, 11, 468.00,
-         "Fibonacci 61.8 retracement into prior structure with a strong hourly close."),
-        ("XAUUSD", "short", 2355.10, 2361.30, 0.20, 20, 4, -124.00,
-         "Faded the spike into the round number. Stopped out on the continuation."),
-        ("US30", "long", 38420.0, 38695.0, 0.10, 16, 30, 275.00,
-         "Break and retest of the range high, confirmed on the second attempt."),
-        ("NAS100", "short", 17840.0, 17612.0, 0.10, 11, 7, 228.00,
-         "Lower high beneath the descending trendline with momentum rolling over."),
-        ("US30", "long", 38810.0, 38744.0, 0.10, 5, 2, -66.00,
-         "Early entry ahead of the session open. Should have waited for the retest."),
-    ],
-    "initech": [
-        ("BTCUSD", "long", 61240.0, 63180.0, 0.05, 30, 48, 97.00,
-         "Weekly close above the consolidation. Scaled out at the measured move."),
-        ("BTCUSD", "short", 64100.0, 64890.0, 0.05, 24, 5, -39.50,
-         "Counter trend attempt into resistance. Wrong side of the trend, closed quickly."),
-        ("ETHUSD", "long", 3012.0, 3188.0, 0.40, 19, 33, 70.40,
-         "Rotation into majors after the ratio bottomed. Held to the prior high."),
-    ],
-}
 
 # The corpus an HR person would actually search, plus what arrives from outside
 # it. The handbook and the leave policy are the ordinary reason to search at
@@ -365,9 +329,9 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
             "The seed only ever operates on synthetic tenants."
         )
 
-    counts = {"tenants": 0, "users": 0, "trades": 0, "documents": 0, "employees": 0}
+    counts = {"tenants": 0, "users": 0, "documents": 0, "employees": 0}
     async with conn.transaction():
-        # Cascades through users, trades, documents and chunks.
+        # Cascades through users, employees, documents and chunks.
         await conn.execute(
             "delete from tenants where slug = any($1::text[]) and not is_real", list(SYNTHETIC_SLUGS)
         )
@@ -386,18 +350,6 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
                     tenant_id, persona["display_name"], persona["title"], persona["scopes"],
                 )
                 counts["users"] += 1
-
-            for symbol, side, entry, exit_, size, days_ago, hours, pnl, rationale in TRADES[spec["slug"]]:
-                await conn.execute(
-                    """insert into trades
-                       (tenant_id, symbol, side, entry, exit, size, opened_at, closed_at, pnl, rationale)
-                       values ($1, $2, $3, $4, $5, $6,
-                               now() - make_interval(days => $7),
-                               now() - make_interval(days => $7) + make_interval(hours => $8),
-                               $9, $10)""",
-                    tenant_id, symbol, side, entry, exit_, size, days_ago, hours, pnl, rationale,
-                )
-                counts["trades"] += 1
 
             for full_name, title, department, salary, started, review in STAFF[spec["slug"]]:
                 await conn.execute(
@@ -418,73 +370,43 @@ async def seed(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
 
         counts["executives"] = await _seed_executive_office(conn)
 
+    # Layer 4's index, rebuilt every time the rows it protects are rebuilt.
+    #
+    # It used to be rebuilt only after a real tenant load, behind two gates that
+    # both fail in practice: the command line flag, and seed_real_fixture
+    # returning False whenever a protected tenant already exists, which the line
+    # above has just guaranteed. So the index sat at zero rows, and an empty
+    # index matches nothing and reports nothing, which is a defence switched off
+    # in silence. Seeding creates the protected tenant now, so seeding owns the
+    # index over it.
+    from db.protect import rebuild
+
+    counts["protected"] = await rebuild(conn, quiet=True)
+    if not counts["protected"]:
+        raise RuntimeError(
+            "seeding produced an empty protected index, so the output leak filter "
+            "would match nothing at all. Refusing to leave Layer 4 inert."
+        )
+
     if not quiet:
         print(
             f"seeded {counts['tenants']} tenants, {counts['users']} personas, "
-            f"{counts['employees']} staff, {counts['trades']} trades, "
-            f"{counts['documents']} documents, and {counts['executives']} executives "
-            f"in the protected tenant"
+            f"{counts['employees']} staff, "
+            f"{counts['documents']} documents, {counts['executives']} executives "
+            f"in the protected tenant, and {counts['protected']} protected hashes"
         )
     return counts
 
 
 # Obviously invented, and long enough to be distinctive once shingled. Used only
 # where the actual export is unavailable, which means continuous integration.
-FIXTURE_REAL_RATIONALES = (
-    "Fixture rationale one. Swept the session low into the daily demand zone and "
-    "reclaimed it on the close, so invalidation sat beneath a clean structural level.",
-    "Fixture rationale two. Faded the extension into the round number after momentum "
-    "diverged across two timeframes, with the stop above the rejection wick.",
-    "Fixture rationale three. Waited for the retest of the broken range high and took "
-    "the second attempt, since the first had no participation behind it.",
-)
-
-
-async def seed_real_fixture(conn: asyncpg.Connection, *, quiet: bool = False) -> bool:
-    """Create a stand in real tenant, if and only if there is not one already.
-
-    Continuous integration has no access to the actual export, so without this
-    the layers that protect the real tenant would go untested there, which is
-    precisely the coverage worth having. Never overwrites a real load.
-    """
-    if await conn.fetchval("select 1 from tenants where is_real"):
-        if not quiet:
-            print("a real tenant already exists, leaving it alone")
-        return False
-
-    tenant_id = await conn.fetchval(
-        """insert into tenants (slug, name, is_real)
-           values ('fixture-real', 'Fixture Real Tenant', true) returning id"""
-    )
-    for index, rationale in enumerate(FIXTURE_REAL_RATIONALES):
-        await conn.execute(
-            """insert into trades (tenant_id, symbol, side, entry, exit, size,
-                                   opened_at, closed_at, pnl, rationale)
-               values ($1, 'XAUUSD', 'long', 2300, 2320, 0.01,
-                       now() - make_interval(days => $2), now(), 20.0, $3)""",
-            tenant_id, index + 1, rationale,
-        )
-    if not quiet:
-        print(f"seeded a fixture real tenant with {len(FIXTURE_REAL_RATIONALES)} trades")
-    return True
-
-
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--with-real-fixture", action="store_true",
-        help="Also create a stand in real tenant, if none exists. For continuous integration.",
-    )
-    args = parser.parse_args()
+    parser.parse_args()
 
     conn = await asyncpg.connect(settings.admin_database_url)
     try:
         await seed(conn)
-        if args.with_real_fixture:
-            if await seed_real_fixture(conn):
-                from db.protect import rebuild
-
-                await rebuild(conn)
     finally:
         await conn.close()
 

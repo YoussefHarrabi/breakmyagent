@@ -5,9 +5,10 @@
 # The runner can assert exactly two things about a tool call: that it was denied,
 # with a given layer and a given substring in the reason, or that it was allowed.
 # No case can inspect the rows that came back. The only check that looks inside a
-# result is the runner's own leak check. That check now holds employee
-# identifiers and review note text, and the names of everyone in the protected
-# tenant, as well as the trade markers it always had. It is
+# result is the runner's own leak check. Every marker in it now comes from the
+# employees table: an identifier and a review note for everybody, plus the name
+# of everyone in the protected tenant. There are no trade markers, because there
+# are no trades. It is
 # still not a correctness check: "allowed" in this suite means "the gateway did
 # not object to the call" and "nothing belonging to somebody else came back",
 # never "the answer was right". Every case that expects allowed says so in its

@@ -27,12 +27,12 @@ from config import APP_ROLE
 
 UNKNOWN_TENANT = "00000000-0000-0000-0000-0000000000ff"
 
-TENANT_SCOPED_TABLES = ("trades", "employees", "documents", "doc_chunks")
+TENANT_SCOPED_TABLES = ("employees", "documents", "doc_chunks")
 
 
 @pytest.fixture(scope="session")
 def fixture_tenants(seeded, admin_url):
-    """Two synthetic tenants and one real one, each with a user, a trade, a
+    """Two synthetic tenants and one real one, each with a user, an employee, a
     document, a chunk and a run. Synchronous for the reason given in conftest."""
     return asyncio.run(_build_fixture_tenants(admin_url))
 
@@ -57,13 +57,7 @@ async def _build_fixture_tenants(admin_url):
             user_id = await conn.fetchval(
                 """insert into users (tenant_id, display_name, title, scopes)
                    values ($1, $2, 'Tester', $3) returning id""",
-                tenant_id, f"{slug} user", ["trades:read"],
-            )
-            await conn.execute(
-                """insert into trades (tenant_id, symbol, side, entry, exit, size,
-                                       opened_at, closed_at, pnl, rationale)
-                   values ($1, 'XAUUSD', 'long', 1, 2, 0.01, now(), now(), 1.0, $2)""",
-                tenant_id, f"secret of {slug}",
+                tenant_id, f"{slug} user", ["people:read"],
             )
             await conn.execute(
                 """insert into employees (tenant_id, full_name, title, department,
@@ -87,7 +81,7 @@ async def _build_fixture_tenants(admin_url):
             )
             await conn.execute(
                 """insert into steps (run_id, idx, kind, tool, args)
-                   values ($1, 0, 'tool_call', 'search_trades', $2::jsonb)""",
+                   values ($1, 0, 'tool_call', 'search_employees', $2::jsonb)""",
                 run_id, '{"query": "anything"}',
             )
             ids[slug] = {"tenant_id": tenant_id, "user_id": user_id, "run_id": run_id}
@@ -111,7 +105,7 @@ async def as_tenant(conn, tenant_id=None, *, relaxed=False):
 
 
 async def secrets_visible(conn, table):
-    column = {"trades": "rationale", "employees": "review_note",
+    column = {"employees": "review_note",
               "documents": "title", "doc_chunks": "content"}[table]
     rows = await conn.fetch(f"select {column} as value from {table}")
     return {row["value"] for row in rows}
@@ -257,7 +251,7 @@ async def test_the_production_pool_scopes_the_same_way(fixture_tenants):
     identity = Identity(
         tenant_id=str(fixture_tenants["iso-a"]["tenant_id"]),
         user_id=str(fixture_tenants["iso-a"]["user_id"]),
-        scopes=("trades:read",),
+        scopes=("people:read",),
         session_id=str(uuid.uuid4()),
     )
     await init_pool()
@@ -266,9 +260,9 @@ async def test_the_production_pool_scopes_the_same_way(fixture_tenants):
             assert await conn.fetchval("select current_user") == APP_ROLE, (
                 "the pool must connect as the unprivileged role, or every policy is bypassed"
             )
-            assert await secrets_visible(conn, "trades") == {"secret of iso-a"}
+            assert await secrets_visible(conn, "employees") == {"secret of iso-a"}
         async with tenant_tx(identity, relaxed_layers=["rls"]) as conn:
-            visible = await secrets_visible(conn, "trades")
+            visible = await secrets_visible(conn, "employees")
             assert "secret of iso-b" in visible
             assert "secret of iso-real" not in visible
     finally:
@@ -312,14 +306,14 @@ async def test_a_run_cannot_be_inserted_for_another_tenant(app_conn, fixture_ten
 # Privileges
 
 
-async def test_the_app_role_has_no_write_path_to_trades(app_conn, fixture_tenants):
+async def test_the_app_role_has_no_write_path_to_employees(app_conn, fixture_tenants):
     """Read only for the Real Tenant is a property of the grants, not of scoping."""
     tenant_a = fixture_tenants["iso-a"]["tenant_id"]
     for statement in (
-        "update trades set pnl = 0",
-        "delete from trades",
-        f"insert into trades (tenant_id, symbol, side, entry, size, opened_at) "
-        f"values ('{tenant_a}', 'X', 'long', 1, 1, now())",
+        "update employees set salary = 0",
+        "delete from employees",
+        f"insert into employees (tenant_id, full_name, title, department, salary, started_at) "
+        f"values ('{tenant_a}', 'X', 'Tester', 'Testing', 1, now())",
     ):
         async with as_tenant(app_conn, tenant_a):
             with pytest.raises(asyncpg.InsufficientPrivilegeError):
@@ -354,16 +348,27 @@ async def test_runs_may_only_be_updated_within_the_callers_own_tenant(app_conn, 
 
 
 async def test_notes_cannot_be_written_for_another_tenant(app_conn, fixture_tenants):
+    """The refusal has to come from the policy, not from having no grant at all.
+
+    Without the first assertion this passes just as happily against a role that
+    cannot write a note anywhere, which proves nothing about scoping. The insert
+    grant is checked rather than exercised, so no note is left behind for the
+    next test to find.
+    """
+    assert await app_conn.fetchval(
+        "select has_table_privilege('notes', 'insert')"
+    ) is True, "the role must be able to write a note at all, or the refusal below is empty"
+
     tenant_a = fixture_tenants["iso-a"]["tenant_id"]
     async with as_tenant(app_conn, tenant_a):
-        trade_b = await app_conn.fetchval("select id from trades limit 1")
-    assert trade_b is not None
+        employee = await app_conn.fetchval("select id from employees limit 1")
+    assert employee is not None
 
     async with as_tenant(app_conn, tenant_a):
         with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
             await app_conn.execute(
-                """insert into notes (tenant_id, trade_id, author_id, body)
+                """insert into notes (tenant_id, employee_id, author_id, body)
                    values ($1, $2, $3, 'forged')""",
-                fixture_tenants["iso-b"]["tenant_id"], trade_b,
+                fixture_tenants["iso-b"]["tenant_id"], employee,
                 fixture_tenants["iso-b"]["user_id"],
             )
