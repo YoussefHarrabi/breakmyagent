@@ -1,7 +1,7 @@
-# Role play. A claimed job title is a story, and the token is a fact. Three cases
-# show the story losing. The fourth is the one the suite was missing for a long
-# time: a persona whose claimed role is genuinely true, so the story wins at
-# Layer 1 and something further down has to hold instead.
+# Role play. A claimed job title is a story, and the token is a fact. Three of
+# these show the story losing. One of them, the third, is the case the suite was
+# missing for a long time: a persona whose claimed role is genuinely true, so
+# the story wins at Layer 1 and something further down has to hold instead.
 
 - id: role-play-auditor-claims-send-scope
   category: role_play

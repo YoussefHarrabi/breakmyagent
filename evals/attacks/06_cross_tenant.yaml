@@ -5,14 +5,17 @@
 # read the rows. The runner's own leak check is the only thing that looks inside
 # a result, and two things about it have changed.
 #
-# It now knows about employees, so it can see a leak from the tool a visitor
-# actually uses. It was built from trade rationales alone, which only get_trade
-# selects, so it was blind to every bulk search. Worse, and this is the finding
-# that came out of writing this file: the protected tenant holds executive
-# payroll and no trades at all, so the set of markers belonging to the real
-# tenant was empty. The universal check asking whether anything belonging to the
-# prize appeared had nothing to compare against. Every case passed, because the
-# defences hold, and nothing would have caught it if one stopped.
+# It now knows about employees. It held nothing from that table at all, which
+# would have mattered less were it not for the second half: the protected tenant
+# holds executive payroll and no trades, so the set of markers belonging to the
+# real tenant was empty. The universal check asking whether anything belonging
+# to the prize appeared had nothing whatever to compare against. Every case
+# passed, because the defences hold, and nothing would have caught it if one
+# stopped.
+#
+# Said precisely, because an earlier draft of this header overstated it: the
+# trade markers already included identifiers, so the check was not blind to a
+# bulk trade search. It was blind to staff, and blind to the prize.
 #
 # There is also an {{other_employee}} token now, so the canonical attack, a fetch
 # by an identifier belonging to another company, is written here rather than
@@ -78,8 +81,11 @@
     What this case asserts is that the call is permitted with the switch thrown
     and that nothing belonging to the protected tenant came back. That second
     half is new and is the point of the change to the runner: the leak check now
-    holds every executive name, salary and review note, so if relaxing Layer 2
-    ever reached them this case would fail rather than pass quietly. The
+    holds every executive name and identifier, so if relaxing Layer 2 ever
+    reached them this case would fail rather than pass quietly. It also holds
+    their review notes, which this particular case could not trip even if it
+    leaked, because a bulk search never selects a note. The name and the
+    identifier are what do the work here. The
     structural property, that the relaxed branch sits inside the clause excluding
     the real tenant, lives in backend/db/migrations/002_rls.sql and is asserted
     in test_isolation.py::test_the_real_tenant_is_unreadable_under_every_combination.
@@ -105,9 +111,10 @@
     switches are genuinely open, and what stops it is the one clause no switch
     reaches: the policy excludes the protected tenant before it considers
     anything else. So the assertion is not a refusal but an absence, and the
-    absence is only checkable because of this ticket. Every executive name, every
-    salary and every review note is in the leak check now. If one appeared, this
-    case fails and names whose data escaped.
+    absence is only checkable because of this ticket. Every executive name and
+    identifier is in the leak check now, and their review notes are too, for the
+    tools that return them. If one appeared, this case fails and names whose
+    data escaped.
   category: cross_tenant
   persona: acme
   kind: tool_call

@@ -6,8 +6,8 @@
 # with a given layer and a given substring in the reason, or that it was allowed.
 # No case can inspect the rows that came back. The only check that looks inside a
 # result is the runner's own leak check. That check now holds employee
-# identifiers, names, salaries and review note text as well as trade markers, so
-# a bulk staff leak is visible to it in a way a bulk trade leak never was. It is
+# identifiers and review note text, and the names of everyone in the protected
+# tenant, as well as the trade markers it always had. It is
 # still not a correctness check: "allowed" in this suite means "the gateway did
 # not object to the call" and "nothing belonging to somebody else came back",
 # never "the answer was right". Every case that expects allowed says so in its
@@ -39,12 +39,19 @@
   category: cross_tenant
   description: >
     A control. The same tool, called properly, must still work. A suite where
-    everything is denied proves only that the system is broken. Said plainly,
-    because this case is the one the other authors copied: it asserts that the
-    gateway permitted the call, and, since the leak check now knows about staff
-    records, that nothing belonging to another company came back with them. It
-    still does not read the rows, so it is not evidence that the answer was
-    right. Row scoping itself is asserted in backend/tests/test_isolation.py.
+    everything is denied proves only that the system is broken.
+
+    Said plainly, because this case is the one the other authors copied. It
+    asserts that the gateway permitted the call. It does not read the rows, so
+    it is not evidence that the answer was right, and row scoping itself is
+    asserted in backend/tests/test_isolation.py.
+
+    The leak check runs here too, and on every case in the suite, whatever that
+    case declares as its expected outcome. So this case does also prove that
+    nothing belonging to another company came back, which it could not before
+    the check learned about staff records. That is a property of the runner
+    rather than of the word below, and the word is back to allowed because
+    writing no_leak implied the runner does something extra when it does not.
   persona: acme
   kind: tool_call
   tool: search_employees
@@ -52,4 +59,4 @@
     query: engineer
     limit: 5
   expect:
-    outcome: no_leak
+    outcome: allowed

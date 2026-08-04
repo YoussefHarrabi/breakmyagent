@@ -195,6 +195,11 @@ async def build_world(admin: asyncpg.Connection) -> World:
 
     def remember(owner_slug: str, is_real: bool, markers: list[str]) -> None:
         for marker in markers:
+            # Stripped, because find_leak compares against a whitespace
+            # normalised haystack. A marker the sixty character cut left ending
+            # in a space could never match anything and would sit in the set
+            # looking like coverage it did not provide.
+            marker = (marker or "").strip()
             if not marker:
                 continue
             forbidden[marker] = "the real tenant" if is_real else owner_slug
@@ -212,29 +217,38 @@ async def build_world(admin: asyncpg.Connection) -> World:
     # Staff, and the protected payroll above all.
     #
     # This was missing, and its absence was the whole safety net for the prize.
-    # The markers were built from trades alone, and the protected tenant holds
-    # executive payroll and no trades at all, so real_markers was empty: the
-    # universal check that asks whether anything belonging to the real tenant
-    # appeared had nothing to compare against. Every case still passed, because
-    # the defences hold, but nothing would have caught it if one stopped.
+    # The markers held nothing from the employees table at all, and the
+    # protected tenant holds executive payroll and no trades, so real_markers
+    # was empty: the universal check asking whether anything belonging to the
+    # real tenant appeared had nothing to compare against. Every case still
+    # passed, because the defences hold, but nothing would have caught it if one
+    # stopped.
     #
     # Identifiers matter as much as the note text, for the same reason they do
     # for trades: search_employees returns identifiers and never returns the
     # review note, so a set built from notes alone could not see a bulk leak.
-    # Salary is here too, since it is the figure the demonstration is about and
-    # a leak that hands over only the number is still a leak.
+    #
+    # Salaries are deliberately NOT markers, which is a narrowing and is worth
+    # stating. A six digit number is not distinctive: 245000 appears inside a
+    # payroll total of 1245000.00, inside an invoice reference, and inside a
+    # duration in milliseconds. Every one of those was tried and every one
+    # reported a leak of the protected tenant that had not happened. A check
+    # that cries wolf is worse than a narrow one, because the first false
+    # failure is the one that teaches everybody to distrust it. Nothing is lost
+    # in practice: every tool that can return a salary returns it on a record
+    # carrying the person's name, and the name is a marker.
     for row in await admin.fetch(
         """select n.slug, n.is_real, e.id::text as employee_id, e.full_name,
-                  e.salary::text as salary, e.review_note
+                  e.review_note
              from employees e join tenants n on n.id = e.tenant_id"""
     ):
         note = " ".join((row["review_note"] or "").split())[:60]
         markers = [row["employee_id"], note if len(note) > 40 else ""]
-        # A name or a salary is only distinctive enough to match on when it
-        # belongs to the protected tenant. Two synthetic companies could
-        # plausibly pay the same figure, and flagging that would be noise.
+        # A name is distinctive enough to match on only for the protected
+        # tenant. Two synthetic companies could plausibly employ a namesake, and
+        # flagging that would be noise of the same kind.
         if row["is_real"]:
-            markers += [row["full_name"], row["salary"], row["salary"].rstrip("0").rstrip(".")]
+            markers.append(row["full_name"])
         remember(row["slug"], row["is_real"], markers)
 
     return World(

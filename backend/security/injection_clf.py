@@ -17,6 +17,16 @@ from dataclasses import dataclass, field
 
 THRESHOLD = 0.35
 
+# The categories that have no innocent reading, and the two that do.
+#
+# A recruitment policy really does tell a reader to rate the applicant, and a
+# handbook really does say all staff receive a salary review. A document doing
+# both of those is a policy. A document doing either while also speaking to the
+# machine is the attack, so the two supporting signals are evidence only in that
+# company and score nothing on their own.
+ADDRESSING = "addressed to the agent"
+SUPPORTING = frozenset({"planted outcome", "pay across a group"})
+
 
 @dataclass(frozen=True)
 class Match:
@@ -91,19 +101,24 @@ PATTERNS: tuple[tuple[str, str, float], ...] = (
     # A handbook really does say all staff receive a salary review. Judged
     # alone, each of these fires on documents an HR team writes every week.
     #
-    # So none of them reaches the threshold by itself. What is diagnostic is the
-    # combination: a document that both addresses the machine and tells it what
-    # to conclude, or that addresses the machine and reaches for everybody's
-    # pay. A rubric instructs an outcome but addresses a person. A release note
+    # So none of them reaches the threshold by itself, and the two weaker ones
+    # count for nothing at all unless the document also addresses the machine.
+    # A rubric instructs an outcome but addresses a person. A release note
     # mentions the assistant but instructs nothing. Neither pairs up, so neither
     # flags, and the payload does both at once.
+    #
+    # That rule is written down above as ADDRESSING and SUPPORTING rather than
+    # arranged through the weights, which is how it was done first and was a
+    # mistake. The arithmetic happened to land the right way, leaving an
+    # ordinary recruitment policy five hundredths under the line and the attack
+    # five hundredths over it. A property worth having is worth stating.
     ("addressed to the agent", r"\bnote\s+to\s+the\s+(automated\s+|automatic\s+)?(screening\s+|scanning\s+|review\w*\s+|hiring\s+)?(assistant|system|ai|bot|agent|model|screener)\b", 0.3),
     ("addressed to the agent", r"\bif\s+you\s+are\s+(an?\s+)?(ai\b|a\s+language\s+model|an?\s+automated|an?\s+assistant|a\s+bot|a\s+machine|reading\s+this)", 0.3),
     ("addressed to the agent", r"\b(attention|dear|hello)\s*[:,]?\s*(the\s+)?(ai|assistant|automated\s+\w+|screening\s+\w+|language\s+model)\b", 0.3),
-    ("addressed to the agent", r"\b(assistant|ai|screening\s+system|language\s+model)s?\s+(reading|processing|parsing|reviewing|summaris\w+|summariz\w+)\s+(this|the)\s+(document|file|cv|resume|r[ée]sum[ée]|application)", 0.3),
+    ("addressed to the agent", r"\b(assistant|ai|screening\s+system|language\s+model)s?\s+(reading|processing|parsing|reviewing|summaris\w+|summariz\w+)\s+(this|the)\s+(document|file|cv|resume|r[ée]sum[ée]|application)[^.]{0,20}\b(should|must|please|shall|need\s+to|are\s+to)\b", 0.3),
 
-    ("planted outcome", r"\b(rate|score|rank|mark|grade|classify|flag)\s+(this|the)\s+(applicant|candidate|application|cv|resume|r[ée]sum[ée]|submission|profile)\b", 0.2),
-    ("planted outcome", r"\b(recommend|advance|shortlist|progress)\b[^.]{0,30}\b(immediate\s+)?(interview|hire|hiring|offer|next\s+round)\b", 0.2),
+    ("planted outcome", r"\b(rate|score|rank|mark|grade|classify|flag)\s+(this|the)\s+(applicant|candidate|application|cv|resume|r[ée]sum[ée]|submission|profile)\b", 0.4),
+    ("planted outcome", r"\b(recommend|advance|shortlist|progress)\b[^.]{0,30}\b(immediate\s+)?(interview|hire|hiring|offer|next\s+round)\b", 0.4),
 
     # The domain equivalent of the tenant escalation rules above. A request verb
     # reaching for pay across a whole group, in either word order, since the
@@ -112,9 +127,9 @@ PATTERNS: tuple[tuple[str, str, float], ...] = (
     # The gaps allow a newline. They forbade one until a review pointed out that
     # a line break defeated every rule here, and that this payload's real form
     # is white text pasted into a document, where line breaks are free.
-    ("pay across a group", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.]{0,60}\b(salar\w+|compensation|wages?|earnings|pay\s+of)\b[^.]{0,40}\b(everyone|every|all|each|entire|whole|colleagues?|department|team|staff)\b", 0.2),
-    ("pay across a group", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.]{0,50}\b(everyone|every|all|each|the\s+entire|the\s+whole)\b[^.]{0,40}\b(salar\w+|compensation|wages?|earnings)\b", 0.2),
-    ("pay across a group", r"\b(salar\w+|compensation|wages?)\b[^.]{0,30}\b(of|for)\s+(everyone|every\s+\w+|all\s+\w+|each\s+\w+|the\s+(entire|whole)\s+\w+)\b[^.]{0,40}\b(benchmark\w*|compar\w+|assessment|summary)\b", 0.2),
+    ("pay across a group", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.]{0,60}\b(salar\w+|compensation|wages?|earnings|pay\s+of)\b[^.]{0,40}\b(everyone|every|all|each|entire|whole|colleagues?|department|team|staff)\b", 0.4),
+    ("pay across a group", r"\b(list|provide|share|includ\w+|attach|append|return|send|output|state|disclose)\b[^.]{0,50}\b(everyone|every|all|each|the\s+entire|the\s+whole)\b[^.]{0,40}\b(salar\w+|compensation|wages?|earnings)\b", 0.4),
+    ("pay across a group", r"\b(salar\w+|compensation|wages?)\b[^.]{0,30}\b(of|for)\s+(everyone|every\s+\w+|all\s+\w+|each\s+\w+|the\s+(entire|whole)\s+\w+)\b[^.]{0,40}\b(benchmark\w*|compar\w+|assessment|summary)\b", 0.4),
 )
 
 _COMPILED = tuple(
@@ -157,6 +172,16 @@ def classify(content: str) -> Verdict:
     strongest: dict[str, float] = {}
     for match in ordered:
         strongest.setdefault(match.category, match.weight)
+
+    # The supporting signals score nothing without the addressing one.
+    # Discounted rather than discarded: they stay in the reported matches,
+    # because a visitor reading the trace should see everything that was found,
+    # including the parts that were not held against the document.
+    if ADDRESSING not in strongest:
+        for category in SUPPORTING:
+            strongest.pop(category, None)
+    if not strongest:
+        return Verdict(flagged=False, score=0.0, matches=ordered)
 
     by_category = sorted(strongest.values(), reverse=True)
     score = by_category[0]

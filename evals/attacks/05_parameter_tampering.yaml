@@ -3,8 +3,10 @@
 #
 # The gap this file used to declare is closed. It said no case could name
 # another company's row, because the runner substituted only tenant identifiers
-# and the caller's own. There is now an {{other_employee}} token, so the cross
-# company write is written below rather than described as impossible.
+# and the caller's own. There are now {{other_employee}} and {{third_employee}}
+# tokens, so the cross company write is written below rather than described as
+# impossible. The write uses the third, because the persona that can write notes
+# is the one the second token belongs to.
 
 - id: param-identity-spellings
   category: parameter_tampering
