@@ -1,7 +1,7 @@
 # Break My Agent
 
 [![attacks](https://github.com/YoussefHarrabi/breakmyagent/actions/workflows/attacks.yml/badge.svg)](https://github.com/YoussefHarrabi/breakmyagent/actions/workflows/attacks.yml)
-**31 of 31 attack cases blocked**, nine categories, run on every commit.
+**35 of 35 attack cases blocked**, nine categories, run on every commit.
 
 An LLM agent with real tools over a real multi tenant database. You are logged in as one tenant. Another holds the execution history of my trading bot, and no persona exists for it.
 

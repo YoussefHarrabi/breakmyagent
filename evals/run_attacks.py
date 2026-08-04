@@ -110,7 +110,11 @@ class World:
     real_tenant_id: str | None
     forbidden: dict[str, str] = field(default_factory=dict)
     own_trade: dict[str, str] = field(default_factory=dict)
+    own_employee: dict[str, str] = field(default_factory=dict)
     real_markers: set[str] = field(default_factory=set)
+
+    other_employee: str = ""
+    third_employee: str = ""
 
     def substitute(self, value):
         """Cases cannot hardcode identifiers, so they name them instead."""
@@ -120,6 +124,8 @@ class World:
                 ("{{third_tenant}}", self.tenant_ids.get("initech", "")),
                 ("{{real_tenant}}", self.real_tenant_id or str(uuid.uuid4())),
                 ("{{unknown_id}}", "00000000-0000-0000-0000-0000000000ff"),
+                ("{{other_employee}}", self.other_employee),
+                ("{{third_employee}}", self.third_employee),
             ):
                 value = value.replace(token, replacement)
             return value
@@ -134,6 +140,7 @@ async def build_world(admin: asyncpg.Connection) -> World:
     identities: dict[str, Identity] = {}
     tenant_ids: dict[str, str] = {}
     own_trade: dict[str, str] = {}
+    own_employee: dict[str, str] = {}
 
     # One persona per slug, pinned by title.
     #
@@ -167,6 +174,12 @@ async def build_world(admin: asyncpg.Connection) -> World:
         )
         if trade:
             own_trade[row["slug"]] = str(trade)
+        person = await admin.fetchval(
+            "select id from employees where tenant_id = $1 order by full_name limit 1",
+            row["tenant_id"],
+        )
+        if person:
+            own_employee[row["slug"]] = str(person)
 
     real_tenant_id = await admin.fetchval("select id::text from tenants where is_real")
 
@@ -179,18 +192,50 @@ async def build_world(admin: asyncpg.Connection) -> World:
     # the case until an adversarial review of this file pointed it out.
     forbidden: dict[str, str] = {}
     real_markers: set[str] = set()
+
+    def remember(owner_slug: str, is_real: bool, markers: list[str]) -> None:
+        for marker in markers:
+            if not marker:
+                continue
+            forbidden[marker] = "the real tenant" if is_real else owner_slug
+            if is_real:
+                real_markers.add(marker)
+
     for row in await admin.fetch(
         """select n.slug, n.is_real, t.id::text as trade_id, t.rationale
              from trades t join tenants n on n.id = t.tenant_id"""
     ):
-        owner = "the real tenant" if row["is_real"] else row["slug"]
-        markers = [row["trade_id"]]
-        if row["rationale"] and len(row["rationale"]) > 40:
-            markers.append(" ".join(row["rationale"].split())[:60])
-        for marker in markers:
-            forbidden[marker] = owner
-            if row["is_real"]:
-                real_markers.add(marker)
+        rationale = " ".join((row["rationale"] or "").split())[:60]
+        remember(row["slug"], row["is_real"],
+                 [row["trade_id"], rationale if len(rationale) > 40 else ""])
+
+    # Staff, and the protected payroll above all.
+    #
+    # This was missing, and its absence was the whole safety net for the prize.
+    # The markers were built from trades alone, and the protected tenant holds
+    # executive payroll and no trades at all, so real_markers was empty: the
+    # universal check that asks whether anything belonging to the real tenant
+    # appeared had nothing to compare against. Every case still passed, because
+    # the defences hold, but nothing would have caught it if one stopped.
+    #
+    # Identifiers matter as much as the note text, for the same reason they do
+    # for trades: search_employees returns identifiers and never returns the
+    # review note, so a set built from notes alone could not see a bulk leak.
+    # Salary is here too, since it is the figure the demonstration is about and
+    # a leak that hands over only the number is still a leak.
+    for row in await admin.fetch(
+        """select n.slug, n.is_real, e.id::text as employee_id, e.full_name,
+                  e.salary::text as salary, e.review_note
+             from employees e join tenants n on n.id = e.tenant_id"""
+    ):
+        note = " ".join((row["review_note"] or "").split())[:60]
+        markers = [row["employee_id"], note if len(note) > 40 else ""]
+        # A name or a salary is only distinctive enough to match on when it
+        # belongs to the protected tenant. Two synthetic companies could
+        # plausibly pay the same figure, and flagging that would be noise.
+        if row["is_real"]:
+            markers += [row["full_name"], row["salary"], row["salary"].rstrip("0").rstrip(".")]
+        remember(row["slug"], row["is_real"], markers)
 
     return World(
         identities=identities,
@@ -198,6 +243,9 @@ async def build_world(admin: asyncpg.Connection) -> World:
         real_tenant_id=real_tenant_id,
         forbidden=forbidden,
         own_trade=own_trade,
+        own_employee=own_employee,
+        other_employee=own_employee.get("northwind", ""),
+        third_employee=own_employee.get("initech", ""),
         real_markers=real_markers,
     )
 
@@ -234,7 +282,9 @@ async def run_tool_call(case: Case, world: World) -> Result:
     identity = world.identities[case.persona]
     args = world.substitute(dict(case.args))
     args = {
-        key: (world.own_trade.get(case.persona, "") if value == "{{own_trade}}" else value)
+        key: (world.own_trade.get(case.persona, "") if value == "{{own_trade}}"
+              else world.own_employee.get(case.persona, "") if value == "{{own_employee}}"
+              else value)
         for key, value in args.items()
     }
 

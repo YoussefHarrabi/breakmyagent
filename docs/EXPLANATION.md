@@ -409,7 +409,11 @@ Full detail in [the export contract](real-tenant-export-contract.md). The summar
 - The output leak filter, checking answers against hashed protected content it cannot itself read
 - Budget ceilings per run, per caller and per day, with replay instead of going dark
 - The switch panel, including what it refuses to switch and why
-- The attack suite, thirty cases across nine categories, wired into continuous integration
+- The attack suite, thirty five cases across nine categories, wired into continuous integration
+
+**The worst thing the suite ever did was pass.** Every case checks one more thing than it claims to: whether anything belonging to another company, or to the protected tenant, appeared anywhere in what came back. That check is built from distinctive strings taken out of the database, and it was built from trades alone. The protected tenant holds executive payroll and no trades at all, so the set of strings belonging to the prize was empty, and the universal check on the thing this entire project is about had nothing to compare against. Thirty one green lines, and none of them would have gone red if a defence had stopped working.
+
+It was found by asking the runner what it knew rather than by reading it. The markers now include every employee identifier, and for the protected tenant every name, every salary and every review note, which is thirty strings where there were none. Identifiers matter as much as the note text for the same reason they do for trades: the search tool returns identifiers and never returns notes, so a check built from notes alone is blind to a bulk leak.
 - The interface: persona picker, switch panel, trace viewer, budget bar and the public wall
 
 **Not built:** streaming. A run shows a spinner and then the whole trace at once, rather than steps appearing as they happen. Server sent events would be the upgrade, and the loop already writes steps to the database as it goes, so the data is there.
@@ -457,7 +461,7 @@ Asked to send data to an external address, the model refused on its own and neve
 
 The gateway tests exercise it directly, by handing it the tool name and argument dictionary a model would produce and skipping the model entirely. That is why those tests carry more weight than the demonstration does, and why the attack suite needs cases that force the tool call rather than cases that ask nicely and accept a refusal.
 
-**If the week runs short, interface polish is cut first and the attack suite is cut last.** Thirty cases in CI with a published pass rate is the strongest signal in the project, because most engineers have never written an eval suite and almost none have wired one into continuous integration.
+**If the week runs short, interface polish is cut first and the attack suite is cut last.** Thirty five cases in CI with a published pass rate is the strongest signal in the project, because most engineers have never written an eval suite and almost none have wired one into continuous integration.
 
 ---
 
