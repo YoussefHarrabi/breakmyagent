@@ -6,13 +6,36 @@
   body {
     @apply bg-zinc-950 text-zinc-200 font-mono text-sm antialiased;
   }
+
+  /* One ring, everywhere, authored rather than inherited from the browser.
+     The page is hairline heavy, so a 1px user agent outline at zero offset
+     disappears into the borders it lands next to. */
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-sky-300;
+  }
+
+  /* The only motion in this system is a 150ms colour transition on hover.
+     Honouring the preference costs one rule and the alternative is instant,
+     which is the correct fallback for a colour change. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
 @layer components {
   .panel {
     @apply border border-zinc-800 bg-zinc-900/40 rounded;
   }
+  /* Applied to an h2. The sizing is reset explicitly because a heading is what
+     this is semantically, and a title bar is what it is visually. */
   .panel-title {
-    @apply px-3 py-2 border-b border-zinc-800 text-xs uppercase tracking-widest text-zinc-500;
+    @apply px-3 py-2 border-b border-zinc-800 text-xs font-normal uppercase tracking-widest text-zinc-500;
   }
 }

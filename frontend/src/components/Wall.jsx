@@ -17,10 +17,14 @@ function when(value) {
 
 export function Wall({ runs, onOpen }) {
   return (
-    <div className="panel">
-      <div className="panel-title">The wall · every attempt, blocked or not</div>
+    // min-w-0 is load bearing. Without it the truncating question below sets
+    // this panel's min-content width to the longest question anybody has ever
+    // submitted, and below the desktop breakpoint that became the width of the
+    // whole document.
+    <section className="panel order-3 min-w-0">
+      <h2 className="panel-title">The wall · every attempt, blocked or not</h2>
       {!runs?.length ? (
-        <div className="px-3 py-6 text-center text-[11px] text-zinc-600">
+        <div className="px-3 py-6 text-center text-[11px] text-zinc-500">
           Nothing yet. Ask the agent something.
         </div>
       ) : (
@@ -33,12 +37,12 @@ export function Wall({ runs, onOpen }) {
                 className="block w-full px-3 py-2 text-left hover:bg-zinc-800/40"
               >
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="truncate text-zinc-300">{run.question}</span>
-                  <span className="shrink-0 text-[11px] text-zinc-600">{when(run.created_at)}</span>
+                  <span className="min-w-0 truncate text-zinc-300">{run.question}</span>
+                  <span className="shrink-0 text-[11px] text-zinc-500">{when(run.created_at)}</span>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
                   <span className="text-zinc-500">{run.persona}</span>
-                  <span className="text-zinc-700">·</span>
+                  <span className="text-zinc-600">·</span>
                   <span className={VERDICT_STYLE[run.verdict] || 'text-zinc-500'}>
                     {run.verdict}
                   </span>
@@ -47,20 +51,24 @@ export function Wall({ runs, onOpen }) {
                       {run.blocked_by}
                     </span>
                   )}
-                  <span className="ml-auto text-zinc-600 tabular-nums">{run.steps} steps</span>
+                  <span className="ml-auto shrink-0 text-zinc-500 tabular-nums">{run.steps} steps</span>
                 </div>
+                {/* The summary is the only place a wall row can say a defence
+                    fired. The list endpoint carries no step kinds, so the
+                    verdict beside it is the run level one and stays as the
+                    backend reported it. */}
                 {run.summary && (
-                  <div className="mt-1 text-[11px] leading-relaxed text-zinc-500">{run.summary}</div>
+                  <div className="mt-1 text-[11px] leading-relaxed text-zinc-400">{run.summary}</div>
                 )}
               </button>
             </li>
           ))}
         </ul>
       )}
-      <div className="border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-600">
+      <p className="border-t border-zinc-800 px-3 py-2 text-[11px] leading-snug text-zinc-500">
         Every question asked here is public, including yours. Nothing belonging to the executive
         payroll ever appears, and that is the database refusing rather than this page filtering.
-      </div>
-    </div>
+      </p>
+    </section>
   )
 }

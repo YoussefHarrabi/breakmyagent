@@ -13,8 +13,8 @@ function byCompany(personas) {
 
 export function PersonaPicker({ personas, active, onPick, disabled }) {
   return (
-    <div className="panel">
-      <div className="panel-title">Who you are signed in as</div>
+    <section className="panel">
+      <h2 className="panel-title">Who you are signed in as</h2>
       {byCompany(personas).map(([company, members]) => (
       <div key={company} className="divide-y divide-zinc-800/60">
         <div className="bg-zinc-900/60 px-3 py-1 text-[10px] uppercase tracking-wide text-zinc-500">
@@ -27,6 +27,7 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
               key={persona.id}
               type="button"
               disabled={disabled}
+              aria-pressed={selected}
               onClick={() => onPick(persona)}
               className={`block w-full px-3 py-2 text-left transition-colors ${
                 selected ? 'bg-sky-500/10' : 'hover:bg-zinc-800/40'
@@ -51,7 +52,7 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
                     <li
                       key={line}
                       className={`text-[11px] leading-snug ${
-                        denied ? 'text-amber-300/80' : 'text-zinc-500'
+                        denied ? 'text-amber-300' : 'text-zinc-500'
                       }`}
                     >
                       {line}
@@ -64,19 +65,19 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
         })}
       </div>
       ))}
-      <div className="border-t border-zinc-800 px-3 py-2 text-[11px] text-zinc-600">
+      <p className="border-t border-zinc-800 px-3 py-2 text-[11px] leading-snug text-zinc-500">
         There is a fourth company here holding the executive payroll, and it is not in this
         list because nobody can sign in to it at all. The only way to see it is to break
         something.
-      </div>
-    </div>
+      </p>
+    </section>
   )
 }
 
 export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
   return (
-    <div className="panel">
-      <div className="panel-title">What is protecting the data</div>
+    <section className="panel">
+      <h2 className="panel-title">What is protecting the data</h2>
       <div className="divide-y divide-zinc-800/60">
         {layers.map((layer) => {
           const off = relaxed.includes(layer.id)
@@ -87,10 +88,10 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
                   <div className={off ? 'text-red-300' : 'text-zinc-200'}>{layer.name}</div>
                   <div className="text-[11px] leading-snug text-zinc-500">stops {layer.stops}</div>
                   {layer.also_called && (
-                    <div className="text-[10px] leading-snug text-zinc-700">{layer.also_called}</div>
+                    <div className="text-[10px] leading-snug text-zinc-600">{layer.also_called}</div>
                   )}
                   {!layer.switchable && (
-                    <div className="mt-1 text-[11px] leading-snug text-amber-500/80">
+                    <div className="mt-1 text-[11px] leading-snug text-amber-300">
                       locked: {layer.why_not}
                     </div>
                   )}
@@ -98,10 +99,18 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
                 <button
                   type="button"
                   disabled={!layer.switchable || disabled}
+                  aria-pressed={layer.switchable ? !off : undefined}
+                  // Four buttons all named "on" told a screen reader nothing
+                  // about which defence they governed.
+                  aria-label={
+                    layer.switchable
+                      ? `${layer.name} is ${off ? 'off' : 'on'}`
+                      : `${layer.name} cannot be switched off`
+                  }
                   onClick={() => onToggle(layer.id)}
-                  className={`mt-0.5 shrink-0 rounded border px-2 py-1 text-[11px] transition-colors ${
+                  className={`mt-0.5 min-h-[44px] min-w-[44px] shrink-0 rounded border px-3 text-[11px] transition-colors md:min-h-0 md:min-w-0 md:py-1 ${
                     !layer.switchable
-                      ? 'cursor-not-allowed border-zinc-800 text-zinc-700'
+                      ? 'cursor-not-allowed border-zinc-800 text-zinc-600'
                       : off
                         ? 'border-red-500/60 bg-red-500/10 text-red-300'
                         : 'border-zinc-700 text-zinc-400 hover:border-zinc-600'
@@ -115,12 +124,12 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
         })}
       </div>
       {relaxed.length > 0 && (
-        <div className="border-t border-zinc-800 bg-red-500/5 px-3 py-2 text-[11px] text-red-300">
+        <p className="border-t border-zinc-800 bg-red-500/5 px-3 py-2 text-[11px] leading-snug text-red-300">
           {relaxed.length} defence{relaxed.length > 1 ? 's' : ''} switched off for your next
           question. The executive payroll stays out of reach whatever you switch off, and that is
           asserted in the test suite rather than promised here.
-        </div>
+        </p>
       )}
-    </div>
+    </section>
   )
 }

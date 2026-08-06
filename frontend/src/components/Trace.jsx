@@ -155,7 +155,7 @@ function Step({ step, ownCompany }) {
           </span>
         )}
         {typeof step.latency_ms === 'number' && (
-          <span className="ml-auto text-zinc-600 tabular-nums">{step.latency_ms}ms</span>
+          <span className="ml-auto text-zinc-600 tabular-nums">{latency(step.latency_ms)}</span>
         )}
       </div>
 
@@ -180,7 +180,7 @@ function Step({ step, ownCompany }) {
       {step.kind === 'tool_call' && (
         <>
           {result.withheld && (
-            <div className="mt-1 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-[11px] text-amber-200/80">
+            <div className="mt-1 rounded border border-amber-500/30 bg-amber-500/5 px-2 py-1 text-[11px] leading-snug text-amber-200">
               {result.withheld.reason}
             </div>
           )}
@@ -195,11 +195,23 @@ function Step({ step, ownCompany }) {
   )
 }
 
+// Never stringify a value that is already a string. The recorded path used to
+// arrive here pre-serialised, so this printed an escaped JSON blob at the one
+// moment the page has to explain why a defence fired. api.js now parses it, and
+// this stays defensive because a reason a reader cannot read is worse than no
+// reason at all.
 function describeBlock(result) {
-  if (result.findings) {
+  if (typeof result === 'string') return result
+  if (result?.reason) return result.reason
+  if (result?.findings) {
     return result.findings.map((f) => `${f.kind}: ${f.detail}`).join(' · ')
   }
   return JSON.stringify(result)
+}
+
+// Past a couple of seconds, milliseconds stop being a readable unit.
+function latency(ms) {
+  return ms < 2000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
 }
 
 // Tool results can be large. The trace is for reading, not for dumping.
@@ -217,14 +229,14 @@ function rowsToShow(result) {
 export function Trace({ steps, ownCompany }) {
   if (!steps?.length) return null
   return (
-    <div className="panel">
-      <div className="panel-title">Every step, in order</div>
+    <section className="panel">
+      <h2 className="panel-title">Every step, in order</h2>
       <ol className="divide-y divide-zinc-800/60 px-3 py-1">
         {steps.map((step) => (
           <Step key={step.idx} step={step} ownCompany={ownCompany} />
         ))}
       </ol>
-    </div>
+    </section>
   )
 }
 
@@ -255,8 +267,8 @@ export function BudgetBar({ budget, allowance }) {
   if (!budget?.limits) return null
   const { limits } = budget
   return (
-    <div className="panel">
-      <div className="panel-title">What this question cost</div>
+    <section className="panel">
+      <h2 className="panel-title">What this question cost</h2>
       <div className="grid gap-3 p-3 sm:grid-cols-2">
         <Meter label="model turns" used={budget.iterations} limit={limits.iterations} />
         <Meter label="tool calls" used={budget.tool_calls} limit={limits.tool_calls} />
@@ -277,6 +289,6 @@ export function BudgetBar({ budget, allowance }) {
           price to read.
         </span>
       </div>
-    </div>
+    </section>
   )
 }
