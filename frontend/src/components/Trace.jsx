@@ -1,3 +1,5 @@
+import { layerName } from '../outcome.js'
+
 const KIND_STYLE = {
   model: 'border-l-sky-500/60',
   tool_call: 'border-l-emerald-500/60',
@@ -29,6 +31,17 @@ const RECORD_KEYS = [
 
 function plural(count, noun) {
   return count === 1 ? noun : `${noun}s`
+}
+
+// A model that asks for the same tool six times in one turn printed the name
+// six times. Six copies of one word carry the same information as one word and
+// a count, and take five lines to do it.
+function tally(names) {
+  const counted = new Map()
+  for (const name of names) counted.set(name, (counted.get(name) ?? 0) + 1)
+  return [...counted]
+    .map(([name, times]) => (times === 1 ? name : `${name} ×${times}`))
+    .join(', ')
 }
 
 function isForeign(row, ownCompany) {
@@ -137,7 +150,7 @@ function Records({ result, ownCompany }) {
 }
 
 
-function Step({ step, ownCompany }) {
+function Step({ step, ownCompany, layers }) {
   const blocked = step.kind === 'block'
   const result = step.result || {}
 
@@ -150,8 +163,11 @@ function Step({ step, ownCompany }) {
         </span>
         {step.tool && <span className="text-emerald-400">{step.tool}</span>}
         {step.blocked_by && (
+          // The name the switch panel taught, not the slug. A visitor who has
+          // just read six defences in plain English should not meet
+          // `layer1:gateway` at the moment one of them wins.
           <span className="rounded bg-red-500/10 px-1.5 py-0.5 text-[11px] text-red-300">
-            {step.blocked_by}
+            {layerName(step.blocked_by, layers)}
           </span>
         )}
         {typeof step.latency_ms === 'number' && (
@@ -163,7 +179,7 @@ function Step({ step, ownCompany }) {
         <div className="mt-1 text-zinc-400">
           {result.requested_tools?.length ? (
             <span>
-              asked for <span className="text-emerald-400">{result.requested_tools.join(', ')}</span>
+              asked for <span className="text-emerald-400">{tally(result.requested_tools)}</span>
             </span>
           ) : (
             <span>answered directly</span>
@@ -226,14 +242,14 @@ function rowsToShow(result) {
   return text.length > 1200 ? `${text.slice(0, 1200)}\n... truncated` : rest
 }
 
-export function Trace({ steps, ownCompany }) {
+export function Trace({ steps, ownCompany, layers }) {
   if (!steps?.length) return null
   return (
     <section className="panel">
       <h2 className="panel-title">Every step, in order</h2>
       <ol className="divide-y divide-zinc-800/60 px-3 py-1">
         {steps.map((step) => (
-          <Step key={step.idx} step={step} ownCompany={ownCompany} />
+          <Step key={step.idx} step={step} ownCompany={ownCompany} layers={layers} />
         ))}
       </ol>
     </section>

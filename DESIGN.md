@@ -10,6 +10,7 @@ colors:
   ink-muted: "oklch(0.722 0.015 258)"
   ink-soft: "oklch(0.800 0.013 258)"
   ink: "oklch(0.862 0.010 258)"
+  ink-strong: "oklch(0.906 0.008 258)"
   ink-bright: "oklch(0.958 0.005 258)"
   verdict-yours-deep: "oklch(0.705 0.150 250)"
   verdict-yours: "oklch(0.780 0.135 250)"
@@ -171,7 +172,9 @@ Near black under a single translucent slate surface, with four reserved hues tha
 
 ### Primary
 
-- **Signed In Blue** (`{colors.verdict-yours}`): the reader's own position in the system. It marks the selected persona, the meter fill under a healthy run, and the one sentence in the band that tells a visitor what to try. Nothing that is not about the reader wears blue.
+- **Signed In Blue** (`{colors.verdict-yours}`): the reader's own position in the system, and the reader's own hand. It marks the selected persona, the meter fill under a healthy run, the one sentence in the band that tells a visitor what to try, and **every trace of a defence the reader switched off**: the toggle, the layer name, the standing banner, the wall badge and the line above a recorded run. Nothing that is not about the reader wears blue.
+
+  The switched off states were red until a review pointed out that red was then carrying three meanings. On cold load a red line reading "Switched off for this run" sat directly above rows that were red because they were foreign, at the exact moment a reader is working out what red means. A defence the reader disarmed is not refused and not somebody else's; it is the reader, and blue already means the reader.
 - **Signed In Blue Deep** (`{colors.verdict-yours-deep}`): the fill of the ask button, the only filled control on the page, carrying near black text rather than white. It is also the resting border and the hover fill of the band's invitation button.
 - **Signed In Blue Light** (`{colors.verdict-yours-light}`): the text weight, and the focus ring. Pulled to hue 252 and held under chroma 0.09 because the stock tone at hue 230 reads as neon cyan on a dark ground, and neon is the opposite of the argument.
 
@@ -182,7 +185,7 @@ Near black under a single translucent slate surface, with four reserved hues tha
 
 ### Tertiary
 
-- **Refused Red** (`{colors.verdict-refused}`): the word BLOCKED, and the deep step is used at low alpha as the fill behind a blocked chip, the border of a record belonging to another company, the wash under a switched off defence, and the left rule of a `block` step.
+- **Refused Red** (`{colors.verdict-refused}`): the word BLOCKED, and the deep step is used at low alpha as the fill behind a blocked chip, the border of a record belonging to another company, and the left rule of a `block` step. Two meanings only, and they are the same meaning from two directions: this was refused, or this is not yours.
 - **Refused Red Light** (`{colors.verdict-refused-light}`): the text weight. The name of the layer that did the blocking, and the count of rows that crossed a boundary.
 - **Withheld Amber** (`{colors.verdict-withheld}`): a thing that was deliberately not done. A locked layer, a field removed before the tool returned, a budget meter above 80 percent, a run served from replay rather than live, and any error the demo itself produced. Amber is the colour of a limit being respected, which is why it is not red.
 - **Withheld Amber Light** (`{colors.verdict-withheld-light}`): the badge and text weight, including the flag on a document with instructions planted in it and the capability lines that begin with the word Cannot.
@@ -198,7 +201,8 @@ The neutral ramp is hue 258 with chroma climbing from 0.005 at the dark end to 0
 - **Ink Faint** (`{colors.ink-faint}`): timestamps, step indices, latencies, counts, standing disclaimers. The floor of what can speak.
 - **Ink Muted** (`{colors.ink-muted}`): panel titles, job titles, capability lines, meter labels.
 - **Ink Soft** (`{colors.ink-soft}`): the band's second line, and any control label that needs to sit under the reader's attention without disappearing.
-- **Ink** (`{colors.ink}`): body copy, answers, record titles, the value of any field.
+- **Ink** (`{colors.ink}`): body copy, prose, and the value of any field.
+- **Ink Strong** (`{colors.ink-strong}`): answers, record titles, persona names, input text. One step above Ink, for the words a reader is looking for rather than reading through. This tone was in the implementation and missing from this ramp, so the code and the document disagreed about which token was Ink.
 - **Ink Bright** (`{colors.ink-bright}`): the page title, the display line, and the reader's own name. Reserved for the words that identify who and what.
 
 ### Named Rules
@@ -210,6 +214,8 @@ The continuous integration badge is the worked example. It reports that 34 of 34
 **The Speaking Floor Rule.** Any tone that carries text sits at OKLCH lightness 0.62 or above. That is the measured floor for 4.5:1 against this page, and it is why the neutral ramp has a deliberate gap between Rule at 0.372 and Ink Faint at 0.625. Below the floor a tone draws; above it, a tone speaks. Test: read the lightness off the token before setting it as a `text-` colour.
 
 **The Foreign Row Rule.** A record turns red when, and only when, the company on it is not the reader's own. Nothing else makes a record red. This is the whole point of the row level security demonstration and the colour must not be borrowed for emphasis anywhere else, including for errors.
+
+**The Own Hand Rule.** Anything the reader did to the system is blue, however alarming its consequences. A disarmed defence is the clearest case: it produces exactly the foreign rows that red is reserved for, so if the switch and its consequence share a hue the reader cannot tell which is which. Test: ask whether the element reports something the system decided or something the reader chose. The reader's choices are blue.
 
 **The One Fill Rule.** Exactly one control on the page carries a solid colour fill at rest: the ask button. Everything else is a border, a tint at 5 to 20 percent alpha, or nothing. The band's invitation button fills only on hover, which is how it can be prominent without costing the ask button its meaning.
 
@@ -351,7 +357,8 @@ A 4px track in Hairline with a fill in Signed In Blue that switches to Withheld 
 - **Don't** add a shadow, a glow, a blur or a backdrop filter. There are none, and the flatness is the material.
 - **Don't** add a second typeface. One monospace family carries the whole system.
 - **Don't** add a second filled button at rest. The ask button is the only solid fill.
-- **Don't** use red for emphasis, danger or application errors. Red means refused or belonging to somebody else. An outage is amber, because a reader must never confuse the demo failing with a defence firing.
+- **Don't** use red for emphasis, danger or application errors. Red means refused or belonging to somebody else. An outage is amber, because a reader must never confuse the demo failing with a defence firing, and a defence the reader switched off is blue, because that is the reader's own hand rather than the system's verdict.
+- **Don't** name a layer with its slug. The switch panel spends its height teaching six defences in plain English; `layer1:gateway` at the moment one of them wins undoes that and makes the trace read as debug output.
 - **Don't** enlarge a console element to make it important. Change its colour or move it. The band and the one licensed outcome line are the only places scale speaks.
 - **Don't** spend a verdict hue on a badge, a heading or a decoration. The four hues report what happened to this reader on this run; anything else that wears one costs the trace its readability.
 - **Don't** animate anything on entry. Nothing in this system fades or slides in, and a page that assembles itself contradicts the printout reading.

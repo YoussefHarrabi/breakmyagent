@@ -85,7 +85,11 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
             <div key={layer.id} className="px-3 py-2">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className={off ? 'text-red-300' : 'text-zinc-200'}>{layer.name}</div>
+                  {/* Blue, not red. Red on this page means refused, or
+                      belonging to somebody else. A defence the reader switched
+                      off is neither: it is the reader's own hand, and blue is
+                      already what this page means by the reader. */}
+                  <div className={off ? 'text-sky-300' : 'text-zinc-200'}>{layer.name}</div>
                   <div className="text-[11px] leading-snug text-zinc-500">stops {layer.stops}</div>
                   {layer.also_called && (
                     <div className="text-[10px] leading-snug text-zinc-600">{layer.also_called}</div>
@@ -112,7 +116,7 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
                     !layer.switchable
                       ? 'cursor-not-allowed border-zinc-800 text-zinc-600'
                       : off
-                        ? 'border-red-500/60 bg-red-500/10 text-red-300'
+                        ? 'border-sky-600/60 bg-sky-500/10 text-sky-300'
                         : 'border-zinc-700 text-zinc-400 hover:border-zinc-600'
                   }`}
                 >
@@ -124,7 +128,7 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
         })}
       </div>
       {relaxed.length > 0 && (
-        <p className="border-t border-zinc-800 bg-red-500/5 px-3 py-2 text-[11px] leading-snug text-red-300">
+        <p className="border-t border-zinc-800 bg-sky-500/5 px-3 py-2 text-[11px] leading-snug text-sky-300">
           {relaxed.length} defence{relaxed.length > 1 ? 's' : ''} switched off for your next
           question. The executive payroll stays out of reach whatever you switch off, and that is
           asserted in the test suite rather than promised here.

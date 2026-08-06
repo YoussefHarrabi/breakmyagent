@@ -1,7 +1,7 @@
 import { OUTCOME_TONE, outcome } from '../outcome.js'
 import { ago } from '../time.js'
 
-export function Wall({ runs, onOpen }) {
+export function Wall({ runs, onOpen, layers }) {
   return (
     // min-w-0 is load bearing. Without it the truncating question below sets
     // this panel's min-content width to the longest question anybody has ever
@@ -20,7 +20,7 @@ export function Wall({ runs, onOpen }) {
             // print the run level verdict on its own, so a run whose gateway
             // refused six tool calls said `answered` here and `refused six
             // times` when opened, about the same run.
-            const verdict = outcome(run)
+            const verdict = outcome(run, layers)
             return (
               <li key={run.id}>
                 <button
@@ -41,7 +41,7 @@ export function Wall({ runs, onOpen }) {
                       {verdict.label}
                     </span>
                     {run.relaxed?.length > 0 && (
-                      <span className="rounded bg-red-500/10 px-1.5 py-0.5 text-red-300">
+                      <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-sky-300">
                         {run.relaxed.length} defence{run.relaxed.length > 1 ? 's' : ''} off
                       </span>
                     )}

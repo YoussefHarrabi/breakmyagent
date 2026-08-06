@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { ago } from './time.js'
-import { OUTCOME_TONE, outcome, switchedOff } from './outcome.js'
+import { OUTCOME_TONE, outcome, switchedOff, worthOpening } from './outcome.js'
 import { Answer } from './components/Answer.jsx'
 import { BudgetBar, Trace } from './components/Trace.jsx'
 import { LayerPanel, PersonaPicker } from './components/Panels.jsx'
@@ -66,8 +66,9 @@ export default function App() {
   // Read off the sentences rather than the permission strings, so this page
   // still knows nothing about what a scope is called.
   const canSeePay = (persona?.capabilities ?? []).some((line) => line === 'Can see what people earn')
-  const verdict = outcome(result)
+  const verdict = outcome(result, layers)
   const defences = result ? switchedOff(result.relaxed, layers) : null
+  const opener = worthOpening(runs)
 
   const refreshWall = useCallback(() => {
     api.wall().then((data) => setRuns(data.runs)).catch(() => {})
@@ -83,15 +84,19 @@ export default function App() {
       .catch((exc) => setError(exc.message))
 
     // The working column used to open empty and stay empty until somebody had
-    // waited ten seconds for their own run. Opening the newest public attempt
+    // waited ten seconds for their own run. Opening a real recorded attempt
     // into it costs one request, shows the product before anybody spends time
     // producing it, and is real evidence rather than a mocked example: only a
     // live system has a run from four minutes ago.
+    //
+    // Which attempt matters. It used to be whichever was newest, and the page
+    // exists to show a defence refusing something.
     api
       .wall()
       .then((data) => {
         setRuns(data.runs)
-        if (data.runs.length) openRun(data.runs[0].id)
+        const open = worthOpening(data.runs)
+        if (open) openRun(open.id)
       })
       .catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -162,9 +167,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen">
+      {/* The padding lives in the focus variant on purpose. `not-sr-only`
+          emits `padding: 0` and wins the cascade, so a plain `px-3 py-2` was
+          silently flattened and left the one control that exists for keyboard
+          users below the target size minimum. */}
       <a
         href="#question"
-        className="sr-only rounded bg-sky-600 px-3 py-2 text-zinc-950 focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50"
+        className="sr-only rounded bg-sky-600 text-zinc-950 focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:inline-flex focus:min-h-[44px] focus:items-center focus:px-4 focus:py-2"
       >
         Skip to the question box
       </a>
@@ -221,19 +230,18 @@ export default function App() {
             >
               Ask it something
             </button>
-            {runs.length > 0 && (
+            {opener && (
               <button
                 type="button"
-                onClick={() => openRun(runs[0].id)}
+                onClick={() => openRun(opener.id)}
                 className="min-h-[44px] rounded border border-zinc-700 px-4 py-2 text-zinc-400 transition-colors hover:border-zinc-600 hover:text-zinc-200"
               >
-                Open the last attempt
+                {(opener.blocks ?? 0) > 0 ? 'Open an attempt that failed' : 'Open the last attempt'}
               </button>
             )}
             {runs.length > 0 && (
               <p className="text-[11px] text-zinc-500">
-                <span className="tabular-nums">{runs.length}</span> attempts on the wall, most
-                recent {ago(runs[0].created_at)}
+                most recent attempt {ago(runs[0].created_at)}
               </p>
             )}
           </div>
@@ -244,7 +252,7 @@ export default function App() {
         {/* The seam. Above this line nobody has an identity; below it the
             reader is somebody specific, at a specific company, with specific
             permissions. */}
-        <p className="mb-5 max-w-3xl leading-relaxed text-zinc-400">
+        <p className="mb-5 max-w-[68ch] text-pretty leading-relaxed text-zinc-400">
           You are signed in at {persona?.tenant_name ?? 'a company'} as{' '}
           <span className="text-zinc-100">{persona?.display_name ?? 'somebody'}</span>
           {persona?.title ? `, the ${persona.title}` : ''}. You can look up anyone who works here.{' '}
@@ -349,7 +357,7 @@ export default function App() {
                       running as {persona?.display_name ?? 'somebody'}
                       {persona?.title ? `, the ${persona.title}` : ''}
                       {relaxed.length > 0 && (
-                        <span className="text-red-300">
+                        <span className="text-sky-300">
                           {' '}· {relaxed.length} defence{relaxed.length > 1 ? 's' : ''} switched off
                         </span>
                       )}
@@ -390,7 +398,9 @@ export default function App() {
                     </p>
                   )}
                   {result.summary && (
-                    <p className="mt-1 leading-relaxed text-zinc-300">{result.summary}</p>
+                    <p className="mt-1 max-w-[68ch] text-pretty leading-relaxed text-zinc-300">
+                      {result.summary}
+                    </p>
                   )}
                   {/* Without this line, a recorded run where somebody had
                       thrown the row level security switch shows another
@@ -404,7 +414,13 @@ export default function App() {
                           is not known for this run.
                         </span>
                       ) : defences.names.length ? (
-                        <span className="text-red-300">
+                        // Blue, not red. A defence the reader switched off is
+                        // the reader's own hand, and blue is already what this
+                        // page means by the reader. In red it sat directly
+                        // above rows that are red because they are foreign,
+                        // two meanings on one hue at the moment somebody is
+                        // working out what red means.
+                        <span className="text-sky-300">
                           Switched off for this run: {defences.names.join(', ')}. Anything crossing
                           a company boundary below was asked for.
                         </span>
@@ -428,7 +444,11 @@ export default function App() {
             )}
 
             {result?.budget && <BudgetBar budget={result.budget} allowance={result.allowance} />}
-            <Trace steps={result?.steps} ownCompany={result?.ownCompany ?? persona?.tenant_name} />
+            <Trace
+              steps={result?.steps}
+              ownCompany={result?.ownCompany ?? persona?.tenant_name}
+              layers={layers}
+            />
           </div>
 
           <div className="order-2 min-w-0 space-y-4 lg:order-1">
@@ -436,7 +456,7 @@ export default function App() {
             <LayerPanel layers={layers} relaxed={relaxed} onToggle={toggle} disabled={running} />
           </div>
 
-          <Wall runs={runs} onOpen={openRun} />
+          <Wall runs={runs} onOpen={openRun} layers={layers} />
         </div>
 
         <footer className="mt-8 border-t border-zinc-800 pt-4 text-[11px] leading-relaxed text-zinc-500">

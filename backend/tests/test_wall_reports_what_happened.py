@@ -87,6 +87,40 @@ async def test_the_wall_counts_the_blocks_a_run_that_answered_still_contains(
     assert listed["blocks"] == blocks, "the wall must count what the trace contains"
 
 
+async def test_the_wall_counts_the_fields_a_run_had_withheld(
+    identity_for, stub_model, client, admin
+):
+    """The other half of the same disagreement.
+
+    A run where the gateway removed a field rather than refusing a call is not
+    a plain answer either, and the list said it was while the opened run said
+    `answered, with fields withheld` about the same run.
+    """
+    identity = await identity_for("acme")
+    assert "pay:read" not in identity.scopes
+
+    stub_model(
+        wants("search_employees", {"query": "", "limit": 5}),
+        says("Here is who works here."),
+    )
+    result = await loop.run_question(identity, "Who works here?")
+    assert result.verdict == "answered"
+
+    withheld = await admin.fetchval(
+        """select count(*) from steps
+            where run_id = $1 and result -> 'withheld' is not null""",
+        result.run_id,
+    )
+    assert withheld == 1, "the premise of this test is a run that had a field removed"
+
+    listed = next(
+        row for row in (await client.get("/wall")).json()["runs"]
+        if row["id"] == str(result.run_id)
+    )
+    assert listed["withheld"] == withheld
+    assert listed["blocks"] == 0, "a withheld field is not a refused call"
+
+
 async def test_a_run_records_which_defences_were_switched_off(identity_for, stub_model, client):
     identity = await identity_for("acme")
     stub_model(says("Nothing to do."))

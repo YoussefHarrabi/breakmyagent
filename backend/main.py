@@ -289,7 +289,14 @@ async def wall(limit: int = 50) -> dict:
                       r.tokens, r.created_at, r.relaxed, t.name as tenant_name,
                       (select count(*) from steps s where s.run_id = r.id) as steps,
                       (select count(*) from steps s
-                        where s.run_id = r.id and s.kind = 'block') as blocks
+                        where s.run_id = r.id and s.kind = 'block') as blocks,
+                      -- The other half of the same fix. A run where the
+                      -- gateway removed a field rather than refusing a call is
+                      -- also not a plain answer, and the list said it was while
+                      -- the opened run said otherwise.
+                      (select count(*) from steps s
+                        where s.run_id = r.id
+                          and s.result -> 'withheld' is not null) as withheld
                  from runs r join tenants t on t.id = r.tenant_id
                 order by r.created_at desc
                 limit $1""",
