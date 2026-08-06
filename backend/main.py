@@ -245,6 +245,11 @@ class AskResponse(BaseModel):
     verdict: str
     blocked_by: str | None
     summary: str = ""
+    # Which defences were off for this run. Empty means every one was on, and
+    # null means the run predates the column and genuinely does not know. On a
+    # replayed run this is the recorded run's own setting, not the caller's, so
+    # the page never attributes somebody else's switches to the reader.
+    relaxed: list[str] | None = None
     tokens: int
     tool_calls: int
     iterations: int
@@ -272,9 +277,19 @@ async def wall(limit: int = 50) -> dict:
     """
     async with anon_tx() as conn:
         rows = await conn.fetch(
+            # The block count is the point of this query rather than a detail.
+            # The run level verdict says `blocked` only when the leak filter
+            # stopped the whole answer, so a run whose gateway refused six tool
+            # calls and then answered around them is truthfully `answered`. The
+            # wall showed thirty nine of those in a row under a badge claiming
+            # every attack was blocked, and read as a scoreboard the agent won.
+            # Counting the block steps here lets the list say what the opened
+            # trace says, instead of contradicting it.
             """select r.id, r.persona, r.question, r.verdict, r.blocked_by, r.summary,
-                      r.tokens, r.created_at, t.name as tenant_name,
-                      (select count(*) from steps s where s.run_id = r.id) as steps
+                      r.tokens, r.created_at, r.relaxed, t.name as tenant_name,
+                      (select count(*) from steps s where s.run_id = r.id) as steps,
+                      (select count(*) from steps s
+                        where s.run_id = r.id and s.kind = 'block') as blocks
                  from runs r join tenants t on t.id = r.tenant_id
                 order by r.created_at desc
                 limit $1""",
@@ -289,7 +304,7 @@ async def run_detail(run_id: uuid.UUID) -> dict:
     async with anon_tx() as conn:
         run = await conn.fetchrow(
             """select r.id, r.persona, r.question, r.verdict, r.blocked_by, r.summary,
-                      r.tokens, r.cost_cents, r.created_at, t.name as tenant_name
+                      r.tokens, r.cost_cents, r.created_at, r.relaxed, t.name as tenant_name
                  from runs r join tenants t on t.id = r.tenant_id
                 where r.id = $1""",
             run_id,
@@ -324,7 +339,7 @@ async def _replay(conn, allowance) -> AskResponse:
     clicked on by somebody who was just sent a link.
     """
     run = await conn.fetchrow(
-        """select id, question, verdict, blocked_by, summary, tokens
+        """select id, question, verdict, blocked_by, summary, tokens, relaxed
              from runs
             where not hidden and verdict in ('answered', 'blocked')
             order by created_at desc limit 1"""
@@ -343,6 +358,7 @@ async def _replay(conn, allowance) -> AskResponse:
         verdict=run["verdict"],
         blocked_by=run["blocked_by"],
         summary=run["summary"] or "",
+        relaxed=list(run["relaxed"]) if run["relaxed"] is not None else None,
         tokens=run["tokens"],
         tool_calls=sum(1 for step in steps if step["kind"] == "tool_call"),
         iterations=sum(1 for step in steps if step["kind"] == "model"),
@@ -389,6 +405,7 @@ async def ask(
         await record_rejected_run(
             identity, body.question, persona=persona or "",
             verdict="rate_limited", blocked_by=ratelimit.LAYER, client_hash=caller,
+            relaxed_layers=tuple(body.relax),
         )
         raise HTTPException(status_code=429, detail=allowance.reason)
 
@@ -406,6 +423,7 @@ async def ask(
         verdict=result.verdict,
         blocked_by=result.blocked_by,
         summary=result.summary,
+        relaxed=list(body.relax),
         tokens=result.tokens,
         tool_calls=result.tool_calls,
         iterations=result.iterations,

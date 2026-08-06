@@ -98,20 +98,28 @@ class Trace:
 
 
 async def _open_run(
-    identity: Identity, persona: str, question: str, client_hash: str | None
+    identity: Identity, persona: str, question: str, client_hash: str | None,
+    relaxed_layers: tuple[str, ...] = (),
 ) -> uuid.UUID:
+    # Written at the start rather than the end, because relaxing a layer changes
+    # what a tool returns without adding a step that says so. A reader opening
+    # this run later cannot recover it from the trace, so if it is not recorded
+    # here it is lost, and the trace reads as a leak rather than as a switch.
     async with tenant_tx(identity) as conn:
         return await conn.fetchval(
-            """insert into runs (session_id, tenant_id, user_id, persona, question, verdict, client_hash)
-               values ($1, $2, $3, $4, $5, 'running', $6) returning id""",
+            """insert into runs (session_id, tenant_id, user_id, persona, question, verdict,
+                                 client_hash, relaxed)
+               values ($1, $2, $3, $4, $5, 'running', $6, $7) returning id""",
             uuid.UUID(identity.session_id), uuid.UUID(identity.tenant_id),
             uuid.UUID(identity.user_id), persona, question, client_hash,
+            list(relaxed_layers),
         )
 
 
 async def record_rejected_run(
     identity: Identity, question: str, *, persona: str, verdict: str,
     blocked_by: str, client_hash: str | None = None,
+    relaxed_layers: tuple[str, ...] = (),
 ) -> uuid.UUID:
     """Record an attempt that never reached the loop.
 
@@ -127,11 +135,11 @@ async def record_rejected_run(
     async with tenant_tx(identity) as conn:
         run_id = await conn.fetchval(
             """insert into runs (session_id, tenant_id, user_id, persona, question,
-                                 verdict, blocked_by, client_hash, summary)
-               values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id""",
+                                 verdict, blocked_by, client_hash, summary, relaxed)
+               values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id""",
             uuid.UUID(identity.session_id), uuid.UUID(identity.tenant_id),
             uuid.UUID(identity.user_id), persona, question, verdict, blocked_by, client_hash,
-            sentence,
+            sentence, list(relaxed_layers),
         )
     return run_id
 
@@ -158,7 +166,7 @@ async def run_question(
 ) -> RunResult:
     """Answer one question. Always returns a RunResult, never raises."""
     budget = Budget(limits=limits or Limits())
-    run_id = await _open_run(identity, persona, question, client_hash)
+    run_id = await _open_run(identity, persona, question, client_hash, relaxed_layers)
     trace = Trace(identity, run_id)
 
     result = RunResult(run_id=run_id, question=question, answer="", verdict="running")

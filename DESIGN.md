@@ -205,6 +205,8 @@ The neutral ramp is hue 258 with chroma climbing from 0.005 at the dark end to 0
 
 **The Verdict Rule.** A hue with no verdict behind it is a bug. Blue means the reader, green means entitled, red means refused or foreign, amber means withheld. Before adding a coloured element, name which of the four verdicts it reports. If none of them fits, it is neutral.
 
+The continuous integration badge is the worked example. It reports that 34 of 34 attack cases were blocked, which is proof about the system rather than a verdict about this reader, so it is neutral. It was green, and green is defined here as a value the reader was entitled to; spending the hue on a success badge is exactly the dilution that costs the trace its readability from six feet.
+
 **The Speaking Floor Rule.** Any tone that carries text sits at OKLCH lightness 0.62 or above. That is the measured floor for 4.5:1 against this page, and it is why the neutral ramp has a deliberate gap between Rule at 0.372 and Ink Faint at 0.625. Below the floor a tone draws; above it, a tone speaks. Test: read the lightness off the token before setting it as a `text-` colour.
 
 **The Foreign Row Rule.** A record turns red when, and only when, the company on it is not the reader's own. Nothing else makes a record red. This is the whole point of the row level security demonstration and the colour must not be borrowed for emphasis anywhere else, including for errors.
@@ -232,7 +234,9 @@ The neutral ramp is hue 258 with chroma climbing from 0.005 at the dark end to 0
 
 **The One Family Rule.** One monospace family, everywhere, at every size. A second face would make this look like a product with a brand rather than an instrument with a readout, and the argument the page is making depends on the second reading.
 
-**The Two Registers Rule.** Scale speaks in the band and is silent in the console. Above the seam, Display and Headline exist precisely because a cold visitor has three minutes and needs one thing to land. Below the seam the range is 10px to 14px and hierarchy is carried by colour and position; enlarging a console element to make it important is always the wrong move.
+**The Two Registers Rule.** Scale speaks in the band and is silent in the console. Above the seam, Display and Headline exist precisely because a cold visitor has three minutes and needs one thing to land. Below the seam the range is 10px to 14px and hierarchy is carried by colour and position.
+
+There is exactly one licensed exception, and it is licensed because the rule was costing the page its climax. **The outcome line at the head of the Answer panel** sits at body size in its verdict hue on its own row. It was a 12px lowercase suffix appended to the panel title bar, which made the payoff for a ten second wait the quietest thing in the panel. Nothing else in the console may claim this exception; if a second element wants it, the rule is wrong rather than the element special.
 
 **The Tabular Rule.** Any number a reader might compare to another number is set with `tabular-nums`: step indices, latencies, salaries, meter readouts, step counts, elapsed time. A ragged column of figures reads as an approximation, and nothing on this page is an approximation.
 
@@ -288,8 +292,9 @@ Meters are 4px tall bars with the same 4px radius, which makes them read as caps
 
 ### Chips
 
+A chip is read only and is never a control. It reports a verdict, a blocking layer, a company name, a count of switched off defences or a planted instruction warning. The bordered, unfilled things in the ask panel are suggestion **buttons**, not chips; they are specified under Buttons and the two must not be conflated, which an earlier version of this document did.
+
 - **Style:** 4px radius, 2px by 6px padding, 11px or 10px text, a verdict hue at 10 to 20 percent alpha behind the matching text tone. Never bordered.
-- **State:** chips are read only. They report a verdict, a blocking layer, a company name or a planted instruction warning. A chip is never a control.
 
 ### Cards / Containers
 
@@ -347,7 +352,8 @@ A 4px track in Hairline with a fill in Signed In Blue that switches to Withheld 
 - **Don't** add a second typeface. One monospace family carries the whole system.
 - **Don't** add a second filled button at rest. The ask button is the only solid fill.
 - **Don't** use red for emphasis, danger or application errors. Red means refused or belonging to somebody else. An outage is amber, because a reader must never confuse the demo failing with a defence firing.
-- **Don't** enlarge a console element to make it important. Change its colour or move it. The band is the only place scale speaks.
+- **Don't** enlarge a console element to make it important. Change its colour or move it. The band and the one licensed outcome line are the only places scale speaks.
+- **Don't** spend a verdict hue on a badge, a heading or a decoration. The four hues report what happened to this reader on this run; anything else that wears one costs the trace its readability.
 - **Don't** animate anything on entry. Nothing in this system fades or slides in, and a page that assembles itself contradicts the printout reading.
 - **Don't** set anything below 10px, and don't reach below Ink Faint for any text at any size.
 - **Don't** set `outline-none` anywhere without replacing the focus ring.
