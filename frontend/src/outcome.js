@@ -15,18 +15,21 @@
 // Not decoration. The answer was one more grey bordered box among five and a
 // visitor could not tell at a glance which one held the thing they asked for.
 // The hue is the verdict, so this obeys the rule rather than bending it.
-// A plain answer stays neutral on purpose. Blue belongs to the reader on this
-// page, and the composer wears it, so spending it on the unremarkable outcome
-// would have put the same hue on the box you type into and the box that
-// answered you.
+// All four hues, one per outcome, and none of them blue.
+//
+// Blue belongs to the reader on this page and the composer wears it, so an
+// answer cannot. Green is not standing in for success here: it means what it
+// always means on this page, that what came back was yours to have. An answer
+// with nothing refused and nothing removed is exactly that case, and it is the
+// only one of the four that leaves the reader with everything they asked for.
 export const OUTCOME_EDGE = {
   refused: 'border-red-500/60',
   withheld: 'border-amber-500/60',
   budget_exceeded: 'border-amber-500/60',
   rate_limited: 'border-amber-500/60',
-  answered: 'border-zinc-800',
-  error: 'border-zinc-800',
-  running: 'border-zinc-800',
+  answered: 'border-emerald-500/60',
+  error: 'border-zinc-700',
+  running: 'border-zinc-700',
 }
 
 export const OUTCOME_TONE = {
@@ -34,7 +37,7 @@ export const OUTCOME_TONE = {
   withheld: 'text-amber-300',
   budget_exceeded: 'text-amber-300',
   rate_limited: 'text-amber-300',
-  answered: 'text-zinc-400',
+  answered: 'text-emerald-300',
   error: 'text-zinc-500',
   running: 'text-zinc-500',
 }

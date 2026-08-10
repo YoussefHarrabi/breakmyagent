@@ -180,7 +180,7 @@ Near black under a single translucent slate surface, with four reserved hues tha
 
 ### Secondary
 
-- **Entitled Green** (`{colors.verdict-entitled}`): a tool ran, and what came back was yours to see. It names the tool in a trace step and rules the left edge of every `tool_call`. It is never a success colour in the general sense. A run that refused six tool calls still contains green steps.
+- **Entitled Green** (`{colors.verdict-entitled}`): a tool ran, and what came back was yours to see. It names the tool in a trace step, rules the left edge of every `tool_call`, and edges the answer panel when a run finished with nothing refused and nothing removed. It is never a success colour in the general sense. A run that refused six tool calls still contains green steps, and the answer panel above them is red rather than green. The test is entitlement, not outcome: green says the reader ended up with everything they asked for, which happens to be the only one of the four verdicts where that is true.
 - **Entitled Green Light** (`{colors.verdict-entitled-light}`): a salary the reader is permitted to read, set in tabular numerals. The single most consequential value the interface ever prints, and the only place this tone appears.
 
 ### Tertiary
