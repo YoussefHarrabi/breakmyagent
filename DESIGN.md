@@ -215,6 +215,8 @@ The continuous integration badge is the worked example. It reports that 34 of 34
 
 **The Foreign Row Rule.** A record turns red when, and only when, the company on it is not the reader's own. Nothing else makes a record red. This is the whole point of the row level security demonstration and the colour must not be borrowed for emphasis anywhere else, including for errors.
 
+**The Composer Rule.** The box the reader types into wears a blue border, the brightest on the page, and nothing else does. It is the one place the reader acts, blue already means the reader, and the composer and the answer were previously two grey bordered boxes of similar size stacked on each other with no way to tell which was which. A plain `answered` result is therefore neutral rather than blue: spending the hue on the unremarkable outcome would put the same colour on the box you type into and the box that replied.
+
 **The Own Hand Rule.** Anything the reader did to the system is blue, however alarming its consequences. A disarmed defence is the clearest case: it produces exactly the foreign rows that red is reserved for, so if the switch and its consequence share a hue the reader cannot tell which is which. Test: ask whether the element reports something the system decided or something the reader chose. The reader's choices are blue.
 
 **The One Fill Rule.** Exactly one control on the page carries a solid colour fill at rest: the ask button. Everything else is a border, a tint at 5 to 20 percent alpha, or nothing. The band's invitation button fills only on hover, which is how it can be prominent without costing the ask button its meaning.

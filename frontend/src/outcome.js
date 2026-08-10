@@ -15,14 +15,18 @@
 // Not decoration. The answer was one more grey bordered box among five and a
 // visitor could not tell at a glance which one held the thing they asked for.
 // The hue is the verdict, so this obeys the rule rather than bending it.
+// A plain answer stays neutral on purpose. Blue belongs to the reader on this
+// page, and the composer wears it, so spending it on the unremarkable outcome
+// would have put the same hue on the box you type into and the box that
+// answered you.
 export const OUTCOME_EDGE = {
-  refused: 'border-red-500/50',
-  withheld: 'border-amber-500/50',
-  budget_exceeded: 'border-amber-500/50',
-  rate_limited: 'border-amber-500/50',
-  answered: 'border-sky-600/50',
-  error: 'border-zinc-700',
-  running: 'border-zinc-700',
+  refused: 'border-red-500/60',
+  withheld: 'border-amber-500/60',
+  budget_exceeded: 'border-amber-500/60',
+  rate_limited: 'border-amber-500/60',
+  answered: 'border-zinc-800',
+  error: 'border-zinc-800',
+  running: 'border-zinc-800',
 }
 
 export const OUTCOME_TONE = {

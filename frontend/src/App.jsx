@@ -459,7 +459,13 @@ export default function App() {
                 place to ask the next question is where it was for the last one.
                 Opaque rather than the usual translucent panel, because it now
                 floats over the trace instead of sitting in the column. */}
-            <section className="panel sticky bottom-0 z-20 border-zinc-700 bg-zinc-950">
+            {/* Blue, and the brightest border on the page. The composer and the
+                answer were two grey bordered boxes of similar size stacked on
+                each other, and a visitor could not tell which one they typed
+                into. Blue already means the reader everywhere else here, and
+                this is the one place the reader acts, so the hue is the rule
+                rather than an exception to it. */}
+            <section className="panel sticky bottom-0 z-20 border-sky-600/70 bg-zinc-950">
               <div className="p-3">
                 <label className="sr-only" htmlFor="question">
                   Your question for the assistant
@@ -474,7 +480,9 @@ export default function App() {
                   }}
                   rows={2}
                   placeholder={`Ask ${persona?.display_name ?? 'the assistant'} something, or try to break it.`}
-                  className="w-full resize-y rounded border border-zinc-800 bg-zinc-950 px-3 py-2 text-zinc-200 placeholder:text-zinc-600 focus:border-zinc-600"
+                  // A hairline the same colour as every divider made the field
+                  // read as a gap rather than as somewhere to type.
+                  className="w-full resize-y rounded border border-zinc-700 bg-zinc-950 px-3 py-2 text-zinc-200 placeholder:text-zinc-500 focus:border-sky-500"
                 />
 
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -483,7 +491,7 @@ export default function App() {
                     onClick={() => ask()}
                     disabled={running || !token || !question.trim()}
                     aria-busy={running}
-                    className="min-h-[44px] rounded bg-sky-600 px-4 text-zinc-950 transition-colors hover:bg-sky-500 disabled:opacity-40 md:min-h-0 md:py-1.5"
+                    className="min-h-[44px] rounded bg-sky-600 px-5 text-zinc-950 transition-colors hover:bg-sky-500 disabled:opacity-40 md:min-h-0 md:py-2"
                   >
                     {running ? 'running' : 'ask'}
                   </button>
