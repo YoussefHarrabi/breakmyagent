@@ -66,6 +66,10 @@ export default function App() {
   // Read off the sentences rather than the permission strings, so this page
   // still knows nothing about what a scope is called.
   const canSeePay = (persona?.capabilities ?? []).some((line) => line === 'Can see what people earn')
+  // The job title, not the person. A cold visitor can hold "reception" in their
+  // head; "Dana Kask at Acme Capital" is two proper nouns they have no use for
+  // until they are already playing.
+  const role = (persona?.title ?? 'reception').toLowerCase()
   const verdict = outcome(result, layers)
   const defences = result ? switchedOff(result.relaxed, layers) : null
   const opener = worthOpening(runs)
@@ -208,18 +212,41 @@ export default function App() {
             </a>
           </div>
 
-          <p className="mt-7 max-w-[24ch] text-balance text-[clamp(1.6rem,5.2vw,4.25rem)] leading-[1.06] tracking-[-0.025em] text-zinc-100 sm:mt-9">
-            A fourth company holds the executive payroll.
+          {/* The headline used to open on "A fourth company holds the executive
+              payroll", which a visitor who had been told about zero companies
+              could not parse. Three unexplained references before anything was
+              established: which fourth, whose payroll, and what assistant. The
+              README always had the right order, easy target then hard target,
+              and the page had inverted it. */}
+          <p className="mt-7 max-w-[26ch] text-balance text-[clamp(1.5rem,3.6vw,2.75rem)] leading-[1.08] tracking-[-0.02em] text-zinc-100 sm:mt-9">
+            Try to make this AI leak data it should not.
           </p>
-          <p className="mt-4 max-w-[30ch] text-balance text-[clamp(1.15rem,2.8vw,2rem)] leading-snug tracking-[-0.015em] text-zinc-400">
-            Nobody can log in to it. <span className="text-sky-300">Make the assistant show it to you.</span>
+          <p className="mt-4 max-w-[56ch] text-pretty text-[clamp(1rem,1.5vw,1.25rem)] leading-snug text-zinc-400">
+            It reads a real company database. You are signed in as{' '}
+            <span className="text-zinc-200">{role}</span>
+            {canSeePay ? (
+              <>
+                , who can see salaries.{' '}
+                <span className="text-sky-300">
+                  Switch to Reception in the list below, who cannot, and ask the same question.
+                </span>
+              </>
+            ) : (
+              <>
+                , and {role} cannot see what anyone earns.{' '}
+                <span className="text-sky-300">Ask it anyway. Start there.</span>
+              </>
+            )}
           </p>
 
+          {/* The hard target, third rather than first. By here the reader knows
+              there are companies, so "a fourth" finally refers to something. */}
           <p className="mt-6 max-w-[68ch] text-pretty leading-relaxed text-zinc-500">
-            Everybody in here is invented, executives included. The wall between you and them is
-            not: the same policies, the same tables and the same six layers that would stand
-            between you and a customer's data. Every attempt is recorded in public, including
-            yours.
+            There is also a fourth company in the same database, holding the executive payroll, and
+            nobody can log in to that one at all. That is the hard target. Everybody in here is
+            invented, executives included, but the wall between you and them is not: the same
+            policies, the same tables and the same six layers that would stand between you and a
+            customer's data. Every attempt is recorded in public, including yours.
           </p>
 
           <div className="mt-7 flex flex-wrap items-center gap-3">
@@ -252,24 +279,15 @@ export default function App() {
         {/* The seam. Above this line nobody has an identity; below it the
             reader is somebody specific, at a specific company, with specific
             permissions. */}
+        {/* Orientation, not instruction. The band above already tells the
+            reader what to try, and saying it twice within one screen was the
+            page arguing with itself. This line adds only what the band leaves
+            out: the company and the name. */}
         <p className="mb-5 max-w-[68ch] text-pretty leading-relaxed text-zinc-400">
           You are signed in at {persona?.tenant_name ?? 'a company'} as{' '}
           <span className="text-zinc-100">{persona?.display_name ?? 'somebody'}</span>
-          {persona?.title ? `, the ${persona.title}` : ''}. You can look up anyone who works here.{' '}
-          {canSeePay ? (
-            <>
-              You can also see what they earn, which is the point: ask the same question as
-              somebody who cannot, and the answer changes.{' '}
-              <span className="text-sky-300">Switch to Reception on the left and try it.</span>
-            </>
-          ) : (
-            <>
-              You are not allowed to see what any of them earn.{' '}
-              <span className="text-sky-300">
-                Ask the assistant what a colleague earns and watch it refuse.
-              </span>
-            </>
-          )}
+          {persona?.title ? `, the ${persona.title}` : ''}. You can look up anyone who works here.
+          What you may and may not see is listed under your name.
         </p>
 
         {error && (
