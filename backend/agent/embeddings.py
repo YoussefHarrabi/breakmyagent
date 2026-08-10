@@ -143,9 +143,26 @@ def _load_local():
                 # Generator's, so default_rng could silently produce a different
                 # matrix after an upgrade, and every chunk embedded before it
                 # would stop matching every query embedded after.
-                _projection = np.random.RandomState(_PROJECTION_SEED).normal(
-                    scale=1 / np.sqrt(DIMENSIONS), size=(LOCAL_DIMENSIONS, DIMENSIONS)
+                #
+                # Signs, not Gaussians, and that part is not a style choice.
+                # Drawing a Gaussian calls log() from the platform's maths
+                # library, and glibc and the Microsoft C runtime are permitted
+                # to disagree in the last bit. Across 196,608 draws they do. The
+                # matrix was therefore reproducible only on the machine that
+                # first computed it, and the frozen digest test failed on every
+                # continuous integration run from the first one onward while the
+                # badge on the README read failing.
+                #
+                # Random signs need no maths at all. They come from the integer
+                # stream, which NumPy does freeze, and one over the square root
+                # of the width is correctly rounded by IEEE 754 on every
+                # platform. A sign projection preserves distances as well as a
+                # Gaussian one here: both rest on the same Johnson Lindenstrauss
+                # result, and the sign variant is the standard construction.
+                signs = np.random.RandomState(_PROJECTION_SEED).randint(
+                    0, 2, size=(LOCAL_DIMENSIONS, DIMENSIONS), dtype=np.int8
                 )
+                _projection = (signs * 2 - 1) * (1 / np.sqrt(DIMENSIONS))
                 _model = model
     return _model, _projection
 

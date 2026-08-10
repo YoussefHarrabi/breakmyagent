@@ -188,14 +188,21 @@ def test_the_hosted_encoder_understands_paraphrase(hosted):
     assert similarities.max() > 0.4, "a confident match, not a coin toss"
 
 
-def test_the_projection_matrix_is_frozen_across_versions():
-    """A golden fingerprint, because the stability claim is about numpy
-    releases and no in process test can see across one.
+def test_the_projection_matrix_is_frozen_across_versions_and_platforms():
+    """A golden fingerprint, because the stability claim is about numpy releases
+    and operating systems, and no in process test can see across either.
 
     RandomState is used rather than default_rng precisely because NumPy freezes
     the former's stream and explicitly does not freeze the latter's. If this
     fails after an upgrade, every chunk embedded before it has stopped matching
     every query embedded after, and the corpus needs re ingesting.
+
+    And platforms, which this test originally could not deliver. The matrix was
+    Gaussian, drawing a Gaussian calls log() from the platform's maths library,
+    and two libms may differ in the last bit. The digest held on Windows and
+    failed on Linux, so continuous integration was red from its first run. The
+    matrix is now built from random signs, which come from the integer stream
+    and need no maths, so the same two values appear on every machine.
     """
     import hashlib
     import platform
@@ -207,7 +214,11 @@ def test_the_projection_matrix_is_frozen_across_versions():
     # environment. A bare "digest changed" sent one investigation chasing the
     # numpy version when the numpy version was already pinned, which cost a
     # round trip through continuous integration to find out.
-    assert digest[:16] == "e5e7e3979c844a3a", (
+    assert set(np.unique(matrix).round(15)) == {-0.036084391824352, 0.036084391824352}, (
+        "the projection must hold exactly two values, or it is doing maths that "
+        "a platform is allowed to round differently"
+    )
+    assert digest[:16] == "07bad14b0c966e98", (
         f"projection matrix changed, digest now {digest[:16]}. "
         f"numpy {np.__version__}, {platform.system()} {platform.machine()}, "
         f"python {platform.python_version()}, shape {matrix.shape}, dtype {matrix.dtype}, "
