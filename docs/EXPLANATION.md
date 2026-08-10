@@ -440,7 +440,7 @@ Salaries are deliberately not markers, and that narrowing is worth stating rathe
 
 **Not built:** streaming. A run shows a spinner and then the whole trace at once, rather than steps appearing as they happen. Server sent events would be the upgrade, and the loop already writes steps to the database as it goes, so the data is there.
 
-**Not done:** deployment. Supabase, Render and Netlify each need an account and each holds a credential, so [the deployment notes](DEPLOY.md) describe it rather than automating it.
+**Done, by hand rather than by pipeline:** deployment. Neon, Cloud Run and Vercel each need an account and each holds a credential, so it was done once and written down privately rather than automated.
 
 **The switch panel, as it stands:**
 

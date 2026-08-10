@@ -33,3 +33,10 @@ evals/badge.json
 # Browser automation scratch: screenshots, snapshots and console logs written
 # during a design review. Never part of the artefact.
 .playwright-mcp/
+
+# Planning and deployment notes. Kept locally in D:\BreakMyAgent-private,
+# purged from history, and not to come back.
+docs/breakmyagent-handoff.md
+docs/redteam-agent-spec.md
+docs/DEPLOY.md
+.scratch/
