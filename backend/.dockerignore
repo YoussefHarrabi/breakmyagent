@@ -1,0 +1,28 @@
+# The first entry is the one that matters.
+#
+# backend/.env holds the real provider key and the real database password. An
+# image is not a private place: it is pushed to a registry, it is pullable by
+# anything with read access, and every layer is recoverable. Configuration
+# reaches the container as Cloud Run environment variables, never baked in.
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# The suite runs in continuous integration and against a real database. It has
+# no business in a runtime image, and shipping it would put fixtures and seeded
+# attack payloads in the same place as the code that defends against them.
+tests/
+conftest.py
+pytest.ini
+
+.git/
+.gitignore
+Dockerfile
+.dockerignore

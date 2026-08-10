@@ -47,7 +47,22 @@ async def ensure_app_role(conn: asyncpg.Connection, password: str, *, role: str 
         $$;
         """
     )
-    await conn.execute(f"alter role {role} with login nobypassrls password {quoted_password}")
+    await conn.execute(f"alter role {role} with login password {quoted_password}")
+
+    # BYPASSRLS is set separately, and only when it is actually wrong.
+    #
+    # Changing that attribute requires a true Postgres superuser, and managed
+    # hosts do not hand one out: Neon's own documentation says you cannot
+    # connect as the superuser account at all. A role created by plain SQL on
+    # such a host is NOBYPASSRLS already, because that is the Postgres default
+    # and SQL created roles inherit none of the platform's elevated membership.
+    # Running the ALTER unconditionally would therefore fail on the very hosts
+    # where the attribute was already correct.
+    #
+    # This is safe to make conditional because the ALTER was never what
+    # guaranteed anything. The check below is, and it runs either way.
+    if await conn.fetchval("select rolbypassrls from pg_roles where rolname = $1", role):
+        await conn.execute(f"alter role {role} with nobypassrls")
 
     bypasses = await conn.fetchval("select rolbypassrls from pg_roles where rolname = $1", role)
     if bypasses:
@@ -73,7 +88,17 @@ async def ensure_database(admin_url: str, *, quiet: bool = False) -> bool:
     maintenance_url = urlunsplit(
         (parts.scheme, parts.netloc, f"/{MAINTENANCE_DATABASE}", parts.query, parts.fragment)
     )
-    conn = await asyncpg.connect(maintenance_url)
+    try:
+        conn = await asyncpg.connect(maintenance_url)
+    except (asyncpg.InvalidCatalogNameError, asyncpg.InsufficientPrivilegeError):
+        # A managed host creates the database for you and need not expose a
+        # maintenance database at all: Neon's default is `neondb` and there may
+        # be no `postgres` to connect to. Nothing is silently skipped by giving
+        # up here, because the caller connects to the target itself moments
+        # later and fails with a clear message if it does not exist.
+        if not quiet:
+            print(f"no {MAINTENANCE_DATABASE} database reachable, assuming {target} already exists")
+        return False
     try:
         exists = await conn.fetchval("select 1 from pg_database where datname = $1", target)
         if exists:
