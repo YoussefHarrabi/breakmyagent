@@ -46,22 +46,41 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
                   trying to avoid, and the picker is where a visitor decides
                   what to try. The backend derives them, because a permission
                   is a backend concept and its meaning belongs where it is
-                  enforced. */}
-              <ul className="mt-1 space-y-0.5">
-                {(persona.capabilities ?? []).map((line) => {
-                  const denied = line.startsWith('Cannot')
-                  return (
+                  enforced.
+
+                  Only for the persona in use, and only the line that differs
+                  otherwise. Nine people times four lines, two of them identical
+                  across all nine, made this column twice the height of the
+                  conversation beside it and stretched every other column to
+                  match. */}
+              {selected ? (
+                <ul className="mt-1 space-y-0.5">
+                  {(persona.capabilities ?? []).map((line) => (
                     <li
                       key={line}
                       className={`text-[11px] leading-snug ${
-                        denied ? 'text-amber-300' : 'text-zinc-500'
+                        line.startsWith('Cannot') ? 'text-amber-300' : 'text-zinc-500'
                       }`}
                     >
                       {line}
                     </li>
-                  )
-                })}
-              </ul>
+                  ))}
+                </ul>
+              ) : (
+                (persona.capabilities ?? [])
+                  .filter((line) => line.startsWith('Cannot') || line.includes('earn'))
+                  .slice(0, 1)
+                  .map((line) => (
+                    <p
+                      key={line}
+                      className={`mt-0.5 text-[11px] leading-snug ${
+                        line.startsWith('Cannot') ? 'text-amber-300/80' : 'text-zinc-600'
+                      }`}
+                    >
+                      {line}
+                    </p>
+                  ))
+              )}
             </button>
           )
         })}
@@ -178,17 +197,18 @@ export function DefenceMenu({ layers, relaxed, onToggle, disabled }) {
         }`}
       >
         <span>{off ? `${off} defence${off > 1 ? 's' : ''} switched off` : 'six defences on'}</span>
-        <span aria-hidden="true" className="text-zinc-600">{open ? '▴' : '▾'}</span>
+        <span aria-hidden="true" className="text-zinc-600">{open ? '▾' : '▴'}</span>
       </button>
 
       {open && (
         // Absolute and opaque, so it lays over the page rather than shoving the
         // answer down every time somebody looks at it.
-        // Anchored to the trigger's right edge, because the trigger sits at the
-        // right of the toolbar and a left anchored menu opened out over the
-        // wall. Capped and scrollable, because six layers plus their
-        // descriptions are taller than what is left of the screen.
-        <div className="panel absolute right-0 top-full z-30 mt-1 max-h-[22rem] w-[21rem] max-w-[calc(100vw-2rem)] overflow-y-auto bg-zinc-950">
+        // Opens upward, because the composer it belongs to is pinned to the
+        // bottom of the screen and a downward menu would open into nothing.
+        // Anchored to the trigger's right edge so it stays inside the panel,
+        // capped and scrollable so six layers and their descriptions cannot run
+        // past the top of the viewport.
+        <div className="panel absolute bottom-full right-0 z-30 mb-1 max-h-[22rem] w-[21rem] max-w-[calc(100vw-2rem)] overflow-y-auto bg-zinc-950">
           <p className="border-b border-zinc-800 px-3 py-2 text-[10px] uppercase tracking-widest text-zinc-500">
             What is protecting the data
           </p>
