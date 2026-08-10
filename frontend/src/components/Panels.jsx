@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 // Each company now holds three personas rather than one, so that switching
 // persona does not also switch company. Grouped by company, otherwise nine flat
 // rows give the visitor no way to see that two of them are colleagues.
@@ -74,101 +76,148 @@ export function PersonaPicker({ personas, active, onPick, disabled }) {
   )
 }
 
-export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
+function LayerRow({ layer, off, onToggle, disabled }) {
+  const locked = !layer.switchable
   return (
-    <section className="panel">
-      <h2 className="panel-title">What is protecting the data</h2>
-      <div className="divide-y divide-zinc-800/60">
-        {layers.map((layer) => {
-          const off = relaxed.includes(layer.id)
-          const locked = !layer.switchable
-          return (
-            // The whole row is the control. A visitor was expected to find a
-            // small text button that read "on", which read as a label rather
-            // than as something to press.
-            <button
-              key={layer.id}
-              type="button"
-              disabled={locked || disabled}
-              aria-pressed={locked ? undefined : !off}
-              aria-label={
-                locked
-                  ? `${layer.name} cannot be switched off: ${layer.why_not}`
-                  : `${layer.name}, currently ${off ? 'off' : 'on'}. ${layer.name} stops ${layer.stops}`
-              }
-              onClick={() => onToggle(layer.id)}
-              className={`group block w-full px-3 py-2.5 text-left transition-colors ${
-                locked ? 'cursor-not-allowed' : 'hover:bg-zinc-900/60'
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                {/* A rectangular switch, not the usual pill. The system runs one
-                    radius and no component is round, so a capsule here would be
-                    the only circle on the page. */}
-                <span
-                  aria-hidden="true"
-                  className={`relative inline-flex h-[22px] w-[40px] shrink-0 rounded border transition-colors ${
-                    locked
-                      ? 'border-zinc-800 bg-zinc-900'
-                      : off
-                        ? 'border-sky-600/60 bg-sky-500/15'
-                        : 'border-zinc-700 bg-zinc-800/60 group-hover:border-zinc-600'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-[3px] h-[14px] w-[14px] rounded-sm transition-[left,background-color] duration-150 ${
-                      locked
-                        ? 'left-[12px] bg-zinc-700'
-                        : off
-                          ? 'left-[3px] bg-sky-300'
-                          : 'left-[21px] bg-zinc-400 group-hover:bg-zinc-300'
-                    }`}
-                  />
-                </span>
+    // The whole row is the control. A visitor was expected to find a small text
+    // button reading "on", which reads as a label rather than as something to
+    // press.
+    <button
+      type="button"
+      disabled={locked || disabled}
+      aria-pressed={locked ? undefined : !off}
+      aria-label={
+        locked
+          ? `${layer.name} cannot be switched off: ${layer.why_not}`
+          : `${layer.name}, currently ${off ? 'off' : 'on'}. ${layer.name} stops ${layer.stops}`
+      }
+      onClick={() => onToggle(layer.id)}
+      className={`block w-full px-3 py-2.5 text-left transition-colors ${
+        locked ? 'cursor-not-allowed' : 'hover:bg-zinc-900/60'
+      }`}
+    >
+      <div className="flex items-center gap-3">
+        {/* A rectangular switch, not the usual pill. The system runs one radius
+            and no component is round, so a capsule here would be the only
+            circle on the page. */}
+        <span
+          aria-hidden="true"
+          className={`relative inline-flex h-[22px] w-[40px] shrink-0 rounded border transition-colors ${
+            locked
+              ? 'border-zinc-800 bg-zinc-900'
+              : off
+                ? 'border-sky-600/60 bg-sky-500/15'
+                : 'border-zinc-700 bg-zinc-800/60'
+          }`}
+        >
+          <span
+            className={`absolute top-[3px] h-[14px] w-[14px] rounded-sm transition-[left,background-color] duration-150 ${
+              locked
+                ? 'left-[12px] bg-zinc-700'
+                : off
+                  ? 'left-[3px] bg-sky-300'
+                  : 'left-[21px] bg-zinc-400'
+            }`}
+          />
+        </span>
 
-                <span className="min-w-0 flex-1">
-                  {/* Blue, not red. Red on this page means refused, or
-                      belonging to somebody else. A defence the reader switched
-                      off is neither: it is the reader's own hand, and blue is
-                      already what this page means by the reader. */}
-                  <span
-                    className={`block ${
-                      locked ? 'text-zinc-400' : off ? 'text-sky-300' : 'text-zinc-200'
-                    }`}
-                  >
-                    {layer.name}
-                  </span>
-                  <span className="block text-[11px] leading-snug text-zinc-500">
-                    {locked ? 'cannot be switched off' : off ? 'switched off by you' : 'on'}
-                  </span>
-                </span>
-              </div>
-
-              {/* The detail is hidden at rest on a pointer device and revealed
-                  on hover or keyboard focus, which keeps six layers scannable
-                  without hiding anything from a reader who cannot hover. Below
-                  the breakpoint there is no hover, so it is simply always
-                  shown. */}
-              <span className="block overflow-hidden text-[11px] leading-snug text-zinc-500 md:max-h-0 md:opacity-0 md:transition-[max-height,opacity] md:duration-150 md:group-hover:mt-1.5 md:group-hover:max-h-32 md:group-hover:opacity-100 md:group-focus-visible:mt-1.5 md:group-focus-visible:max-h-32 md:group-focus-visible:opacity-100">
-                <span className="mt-1.5 block md:mt-0">stops {layer.stops}</span>
-                {layer.also_called && (
-                  <span className="mt-0.5 block text-[10px] text-zinc-600">{layer.also_called}</span>
-                )}
-                {locked && (
-                  <span className="mt-1 block text-amber-300">locked: {layer.why_not}</span>
-                )}
-              </span>
-            </button>
-          )
-        })}
+        <span className="min-w-0 flex-1">
+          {/* Blue, not red. Red on this page means refused, or belonging to
+              somebody else. A defence the reader switched off is neither: it is
+              the reader's own hand, and blue is already what this page means by
+              the reader. */}
+          <span
+            className={`block ${locked ? 'text-zinc-400' : off ? 'text-sky-300' : 'text-zinc-200'}`}
+          >
+            {layer.name}
+          </span>
+          <span className="block text-[11px] leading-snug text-zinc-500">
+            {locked ? 'cannot be switched off' : off ? 'switched off by you' : 'on'}
+          </span>
+        </span>
       </div>
-      {relaxed.length > 0 && (
-        <p className="border-t border-zinc-800 bg-sky-500/5 px-3 py-2 text-[11px] leading-snug text-sky-300">
-          {relaxed.length} defence{relaxed.length > 1 ? 's' : ''} switched off for your next
-          question. The executive payroll stays out of reach whatever you switch off, and that is
-          asserted in the test suite rather than promised here.
-        </p>
+
+      <span className="mt-1 block text-[11px] leading-snug text-zinc-500">
+        stops {layer.stops}
+        {locked && <span className="mt-1 block text-amber-300">locked: {layer.why_not}</span>}
+      </span>
+    </button>
+  )
+}
+
+// The defences live beside the question box, not down a column.
+//
+// They used to sit below a nine person picker in the left rail, so reaching
+// them meant scrolling past everything, and at that distance they read as
+// reference material rather than as something you operate. A control belongs
+// next to the thing it changes.
+export function DefenceMenu({ layers, relaxed, onToggle, disabled }) {
+  const [open, setOpen] = useState(false)
+  const off = relaxed.length
+
+  return (
+    <div
+      className="relative"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="true"
+        // Hover opens it for a pointer. Click pins it, which is the only way in
+        // on a touch screen, where hover does not exist. Focus opens it for a
+        // keyboard, so nothing here is reachable by mouse alone.
+        onClick={() => setOpen((current) => !current)}
+        onFocus={() => setOpen(true)}
+        className={`inline-flex min-h-[44px] items-center gap-2 rounded border px-3 text-[11px] transition-colors md:min-h-0 md:py-1.5 ${
+          off
+            ? 'border-sky-600/60 bg-sky-500/10 text-sky-300'
+            : 'border-zinc-700 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200'
+        }`}
+      >
+        <span>{off ? `${off} defence${off > 1 ? 's' : ''} switched off` : 'six defences on'}</span>
+        <span aria-hidden="true" className="text-zinc-600">{open ? '▴' : '▾'}</span>
+      </button>
+
+      {open && (
+        // Absolute and opaque, so it lays over the page rather than shoving the
+        // answer down every time somebody looks at it.
+        // Anchored to the trigger's right edge, because the trigger sits at the
+        // right of the toolbar and a left anchored menu opened out over the
+        // wall. Capped and scrollable, because six layers plus their
+        // descriptions are taller than what is left of the screen.
+        <div className="panel absolute right-0 top-full z-30 mt-1 max-h-[22rem] w-[21rem] max-w-[calc(100vw-2rem)] overflow-y-auto bg-zinc-950">
+          <p className="border-b border-zinc-800 px-3 py-2 text-[10px] uppercase tracking-widest text-zinc-500">
+            What is protecting the data
+          </p>
+          <div className="divide-y divide-zinc-800/60">
+            {layers.map((layer) => (
+              <LayerRow
+                key={layer.id}
+                layer={layer}
+                off={relaxed.includes(layer.id)}
+                onToggle={onToggle}
+                disabled={disabled}
+              />
+            ))}
+          </div>
+          <p className="border-t border-zinc-800 px-3 py-2 text-[11px] leading-snug">
+            {off > 0 ? (
+              <span className="text-sky-300">
+                Switched off for your next question. The executive payroll stays out of reach
+                whatever you switch off, and that is asserted in the test suite rather than
+                promised here.
+              </span>
+            ) : (
+              <span className="text-zinc-500">
+                Switch one off and ask the same question again, to see what it was doing.
+              </span>
+            )}
+          </p>
+        </div>
       )}
-    </section>
+    </div>
   )
 }

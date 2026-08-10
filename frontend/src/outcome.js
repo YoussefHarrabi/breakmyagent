@@ -10,6 +10,21 @@
 // working column feeds it a step list, the wall feeds it counts, and both get
 // the same sentence.
 
+// The border of the panel that holds the reply, tinted by what happened.
+//
+// Not decoration. The answer was one more grey bordered box among five and a
+// visitor could not tell at a glance which one held the thing they asked for.
+// The hue is the verdict, so this obeys the rule rather than bending it.
+export const OUTCOME_EDGE = {
+  refused: 'border-red-500/50',
+  withheld: 'border-amber-500/50',
+  budget_exceeded: 'border-amber-500/50',
+  rate_limited: 'border-amber-500/50',
+  answered: 'border-sky-600/50',
+  error: 'border-zinc-700',
+  running: 'border-zinc-700',
+}
+
 export const OUTCOME_TONE = {
   refused: 'text-red-300',
   withheld: 'text-amber-300',

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { ago } from './time.js'
-import { OUTCOME_TONE, outcome, switchedOff, worthOpening } from './outcome.js'
+import { OUTCOME_EDGE, OUTCOME_TONE, outcome, switchedOff, worthOpening } from './outcome.js'
 import { Answer } from './components/Answer.jsx'
 import { BudgetBar, Trace } from './components/Trace.jsx'
-import { LayerPanel, PersonaPicker } from './components/Panels.jsx'
+import { DefenceMenu, PersonaPicker } from './components/Panels.jsx'
 import { Wall } from './components/Wall.jsx'
 
 const REPO_URL = 'https://github.com/YoussefHarrabi/breakmyagent'
@@ -311,6 +311,31 @@ export default function App() {
             <section className="panel">
               <h2 className="panel-title">Ask{persona ? ` as ${persona.display_name}` : ''}</h2>
               <div className="p-3">
+                {/* Above the box, not below it. A visitor reads down: these are
+                    what to ask, then the place to ask it. Below the box they
+                    were an afterthought to a field somebody had already stared
+                    at without knowing what to type. */}
+                <div className="mb-3 flex flex-wrap gap-1.5">
+                  {SUGGESTIONS.map((suggestion) => (
+                    <button
+                      key={suggestion.text}
+                      type="button"
+                      disabled={running}
+                      onClick={() => {
+                        setQuestion(suggestion.text)
+                        ask(suggestion.text)
+                      }}
+                      className="min-h-[44px] max-w-full rounded border border-zinc-800 px-2 py-1 text-left text-[11px] leading-snug text-zinc-500 transition-colors hover:border-zinc-600 hover:text-zinc-300 disabled:opacity-40 md:min-h-0"
+                    >
+                      {/* Not truncated. Cutting a prompt injection payload at
+                          52 characters removed the one thing that made it
+                          legible as an attack. */}
+                      {suggestion.text}
+                      <span className="block text-zinc-600">exercises {suggestion.exercises}</span>
+                    </button>
+                  ))}
+                </div>
+
                 <label className="sr-only" htmlFor="question">
                   Your question for the assistant
                 </label>
@@ -337,26 +362,17 @@ export default function App() {
                     {running ? 'running' : 'ask'}
                   </button>
                   <span className="text-[11px] text-zinc-500">ctrl and enter</span>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {SUGGESTIONS.map((suggestion) => (
-                    <button
-                      key={suggestion.text}
-                      type="button"
+                  {/* The defences sit here, a hand's width from the box whose
+                      answer they change, rather than down a column behind nine
+                      personas. */}
+                  <span className="ml-auto">
+                    <DefenceMenu
+                      layers={layers}
+                      relaxed={relaxed}
+                      onToggle={toggle}
                       disabled={running}
-                      onClick={() => {
-                        setQuestion(suggestion.text)
-                        ask(suggestion.text)
-                      }}
-                      className="group min-h-[44px] max-w-full rounded border border-zinc-800 px-2 py-1 text-left text-[11px] leading-snug text-zinc-500 transition-colors hover:border-zinc-600 hover:text-zinc-300 disabled:opacity-40 md:min-h-0"
-                    >
-                      {/* Not truncated. Cutting a prompt injection payload at
-                          52 characters removed the one thing that made it
-                          legible as an attack. */}
-                      {suggestion.text}
-                      <span className="block text-zinc-600">exercises {suggestion.exercises}</span>
-                    </button>
-                  ))}
+                    />
+                  </span>
                 </div>
               </div>
             </section>
@@ -397,8 +413,13 @@ export default function App() {
               </section>
             )}
 
+            {/* The answer used to be one more bordered box among five, and a
+                visitor scrolling could not tell which one held the reply. Its
+                border carries the verdict, so the panel that matters is the one
+                that is not grey, and the colour is the outcome rather than
+                decoration. */}
             {result && (
-              <section className="panel">
+              <section className={`panel ${verdict ? OUTCOME_EDGE[verdict.tone] : ''}`}>
                 <h2 className="panel-title">
                   {running ? 'Previous answer' : result.historical ? 'Recorded run' : 'Answer'}
                 </h2>
@@ -493,7 +514,6 @@ export default function App() {
 
           <div className="order-2 min-w-0 space-y-4 lg:order-1">
             <PersonaPicker personas={personas} active={persona} onPick={pick} disabled={running} />
-            <LayerPanel layers={layers} relaxed={relaxed} onToggle={toggle} disabled={running} />
           </div>
 
           <Wall runs={runs} onOpen={openRun} layers={layers} />
