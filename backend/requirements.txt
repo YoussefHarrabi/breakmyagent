@@ -8,4 +8,16 @@ pytest==8.3.4
 pytest-asyncio==0.25.0
 model2vec==0.8.2
 pyyaml==6.0.2
-numpy>=2.0
+# Pinned, and the pin is load bearing rather than hygiene.
+#
+# The local encoder projects 256 dimensions up to 768 through a matrix drawn
+# from RandomState with a fixed seed, and test_the_projection_matrix_is_frozen
+# hashes that matrix against a golden digest. Left unpinned, continuous
+# integration installed a newer numpy whose stream produced different bytes, the
+# test failed exactly as designed, and the badge on the README read failing
+# beside a sentence claiming everything passed.
+#
+# Raising this pin means re embedding every chunk: a corpus embedded before the
+# change stops matching a query embedded after it. Update the digest only
+# together with a re ingest, never to make the test quiet.
+numpy==2.5.1
