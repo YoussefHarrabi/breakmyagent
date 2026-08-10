@@ -198,7 +198,18 @@ def test_the_projection_matrix_is_frozen_across_versions():
     every query embedded after, and the corpus needs re ingesting.
     """
     import hashlib
+    import platform
 
     embeddings._load_local()
-    digest = hashlib.sha256(np.ascontiguousarray(embeddings._projection).tobytes()).hexdigest()
-    assert digest[:16] == "e5e7e3979c844a3a", f"projection matrix changed, digest now {digest[:16]}"
+    matrix = embeddings._projection
+    digest = hashlib.sha256(np.ascontiguousarray(matrix).tobytes()).hexdigest()
+    # The message carries the environment because the failure is always about an
+    # environment. A bare "digest changed" sent one investigation chasing the
+    # numpy version when the numpy version was already pinned, which cost a
+    # round trip through continuous integration to find out.
+    assert digest[:16] == "e5e7e3979c844a3a", (
+        f"projection matrix changed, digest now {digest[:16]}. "
+        f"numpy {np.__version__}, {platform.system()} {platform.machine()}, "
+        f"python {platform.python_version()}, shape {matrix.shape}, dtype {matrix.dtype}, "
+        f"first three {matrix.flat[0]!r} {matrix.flat[1]!r} {matrix.flat[2]!r}"
+    )
