@@ -415,11 +415,6 @@ export default function App() {
                       {verdict.by ? <span className="text-zinc-500"> · {verdict.by}</span> : null}
                     </p>
                   )}
-                  {result.summary && (
-                    <p className="mt-1 max-w-[68ch] text-pretty leading-relaxed text-zinc-300">
-                      {result.summary}
-                    </p>
-                  )}
                   {/* Without this line, a recorded run where somebody had
                       thrown the row level security switch shows another
                       company's staff in full with nothing saying they asked
@@ -449,8 +444,35 @@ export default function App() {
                   )}
                 </div>
 
+                {/* The reply comes before the commentary about the reply.
+                    The summary used to sit above it, so a visitor who had just
+                    asked a question met a paragraph explaining what happened
+                    before they were shown the thing they asked for. */}
                 {result.answer ? (
-                  <Answer text={result.answer} />
+                  <>
+                    <Answer text={result.answer} />
+                    {result.summary && (
+                      <div className="border-t border-zinc-800/60 px-3 py-2.5">
+                        <p className="text-[10px] uppercase tracking-widest text-zinc-500">
+                          What happened underneath
+                        </p>
+                        <p className="mt-1 max-w-[68ch] text-pretty leading-relaxed text-zinc-400">
+                          {result.summary}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                ) : result.summary ? (
+                  <div className="px-3 py-3">
+                    <p className="max-w-[68ch] text-pretty leading-relaxed text-zinc-300">
+                      {result.summary}
+                    </p>
+                    <p className="mt-2 text-[11px] text-zinc-500">
+                      {result.historical
+                        ? 'Answers are not stored, only the trace. This is what happened.'
+                        : 'No answer was produced.'}
+                    </p>
+                  </div>
                 ) : (
                   <p className="px-3 py-3 text-[11px] text-zinc-500">
                     {result.historical

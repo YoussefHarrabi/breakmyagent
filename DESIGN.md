@@ -325,6 +325,17 @@ One ring, authored, applied at `:focus-visible` on everything: 2px solid Signed 
 
 There is no navigation. The interface is one page with no router, no header links beyond the source link and the continuous integration badge, and no tabs. The persona picker is the closest thing to navigation and behaves as a control rather than as a menu.
 
+### The Defence Switch
+
+A whole row is the control, because the previous version asked a visitor to find a small text button reading `on`, which reads as a label rather than as something to press.
+
+- **Track:** 40 by 22, one pixel border, the standard 4px radius. Rectangular, not a capsule: the system runs one radius and nothing else on the page is round, so a pill here would be the only circle.
+- **Knob:** a 14px square that moves between the two ends. Right for on, left for off, centred and dimmed when the layer cannot be switched.
+- **Colour:** neutral when the defence is on, blue when it is off, per The Own Hand Rule. Off is the reader's doing, not a verdict.
+- **Reveal:** what the layer stops is hidden at rest above the `md` breakpoint and shown on hover or keyboard focus, which keeps six layers scannable. Below `md` there is no hover, so it is always visible. Nothing is available only on hover.
+
+This component carries the system's one piece of non colour motion: the knob moves. A toggle that does not move is not a toggle, and the global reduced motion rule already collapses it to an instant change. No other element may animate position.
+
 ### The Trace Step
 
 The system's signature component and the reason it exists. A list item carrying a two pixel left rule coloured by kind: Signed In Blue for a model turn, Entitled Green for a tool call, Refused Red for a block, neutral for a result or a note. Inside, a baseline aligned row of a zero padded index in tabular numerals, the step kind, the tool name in green when present, the blocking layer as a chip when present, and the latency pushed to the right edge, in milliseconds below two seconds and in seconds above it.
@@ -361,7 +372,8 @@ A 4px track in Hairline with a fill in Signed In Blue that switches to Withheld 
 - **Don't** name a layer with its slug. The switch panel spends its height teaching six defences in plain English; `layer1:gateway` at the moment one of them wins undoes that and makes the trace read as debug output.
 - **Don't** enlarge a console element to make it important. Change its colour or move it. The band and the one licensed outcome line are the only places scale speaks.
 - **Don't** spend a verdict hue on a badge, a heading or a decoration. The four hues report what happened to this reader on this run; anything else that wears one costs the trace its readability.
-- **Don't** animate anything on entry. Nothing in this system fades or slides in, and a page that assembles itself contradicts the printout reading.
+- **Don't** animate anything on entry. Nothing in this system fades or slides in, and a page that assembles itself contradicts the printout reading. The one moving part is the defence switch's knob, which moves because a toggle that does not move is not a toggle.
+- **Don't** put the commentary about a result above the result. The answer the visitor asked for comes first, and what happened underneath comes after it, labelled.
 - **Don't** set anything below 10px, and don't reach below Ink Faint for any text at any size.
 - **Don't** set `outline-none` anywhere without replacing the focus ring.
 - **Don't** truncate content whose length is the point, such as an attack payload in a suggestion chip.

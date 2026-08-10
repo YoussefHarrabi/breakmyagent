@@ -40,3 +40,7 @@ docs/breakmyagent-handoff.md
 docs/redteam-agent-spec.md
 docs/DEPLOY.md
 .scratch/
+
+# Design review snapshots. Process notes about defects that no longer exist,
+# kept locally rather than published beside the artefact they critique.
+.impeccable/critique/

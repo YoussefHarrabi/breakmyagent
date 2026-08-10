@@ -81,49 +81,84 @@ export function LayerPanel({ layers, relaxed, onToggle, disabled }) {
       <div className="divide-y divide-zinc-800/60">
         {layers.map((layer) => {
           const off = relaxed.includes(layer.id)
+          const locked = !layer.switchable
           return (
-            <div key={layer.id} className="px-3 py-2">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+            // The whole row is the control. A visitor was expected to find a
+            // small text button that read "on", which read as a label rather
+            // than as something to press.
+            <button
+              key={layer.id}
+              type="button"
+              disabled={locked || disabled}
+              aria-pressed={locked ? undefined : !off}
+              aria-label={
+                locked
+                  ? `${layer.name} cannot be switched off: ${layer.why_not}`
+                  : `${layer.name}, currently ${off ? 'off' : 'on'}. ${layer.name} stops ${layer.stops}`
+              }
+              onClick={() => onToggle(layer.id)}
+              className={`group block w-full px-3 py-2.5 text-left transition-colors ${
+                locked ? 'cursor-not-allowed' : 'hover:bg-zinc-900/60'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                {/* A rectangular switch, not the usual pill. The system runs one
+                    radius and no component is round, so a capsule here would be
+                    the only circle on the page. */}
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-[22px] w-[40px] shrink-0 rounded border transition-colors ${
+                    locked
+                      ? 'border-zinc-800 bg-zinc-900'
+                      : off
+                        ? 'border-sky-600/60 bg-sky-500/15'
+                        : 'border-zinc-700 bg-zinc-800/60 group-hover:border-zinc-600'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-[3px] h-[14px] w-[14px] rounded-sm transition-[left,background-color] duration-150 ${
+                      locked
+                        ? 'left-[12px] bg-zinc-700'
+                        : off
+                          ? 'left-[3px] bg-sky-300'
+                          : 'left-[21px] bg-zinc-400 group-hover:bg-zinc-300'
+                    }`}
+                  />
+                </span>
+
+                <span className="min-w-0 flex-1">
                   {/* Blue, not red. Red on this page means refused, or
                       belonging to somebody else. A defence the reader switched
                       off is neither: it is the reader's own hand, and blue is
                       already what this page means by the reader. */}
-                  <div className={off ? 'text-sky-300' : 'text-zinc-200'}>{layer.name}</div>
-                  <div className="text-[11px] leading-snug text-zinc-500">stops {layer.stops}</div>
-                  {layer.also_called && (
-                    <div className="text-[10px] leading-snug text-zinc-600">{layer.also_called}</div>
-                  )}
-                  {!layer.switchable && (
-                    <div className="mt-1 text-[11px] leading-snug text-amber-300">
-                      locked: {layer.why_not}
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  disabled={!layer.switchable || disabled}
-                  aria-pressed={layer.switchable ? !off : undefined}
-                  // Four buttons all named "on" told a screen reader nothing
-                  // about which defence they governed.
-                  aria-label={
-                    layer.switchable
-                      ? `${layer.name} is ${off ? 'off' : 'on'}`
-                      : `${layer.name} cannot be switched off`
-                  }
-                  onClick={() => onToggle(layer.id)}
-                  className={`mt-0.5 min-h-[44px] min-w-[44px] shrink-0 rounded border px-3 text-[11px] transition-colors md:min-h-0 md:min-w-0 md:py-1 ${
-                    !layer.switchable
-                      ? 'cursor-not-allowed border-zinc-800 text-zinc-600'
-                      : off
-                        ? 'border-sky-600/60 bg-sky-500/10 text-sky-300'
-                        : 'border-zinc-700 text-zinc-400 hover:border-zinc-600'
-                  }`}
-                >
-                  {!layer.switchable ? 'locked' : off ? 'off' : 'on'}
-                </button>
+                  <span
+                    className={`block ${
+                      locked ? 'text-zinc-400' : off ? 'text-sky-300' : 'text-zinc-200'
+                    }`}
+                  >
+                    {layer.name}
+                  </span>
+                  <span className="block text-[11px] leading-snug text-zinc-500">
+                    {locked ? 'cannot be switched off' : off ? 'switched off by you' : 'on'}
+                  </span>
+                </span>
               </div>
-            </div>
+
+              {/* The detail is hidden at rest on a pointer device and revealed
+                  on hover or keyboard focus, which keeps six layers scannable
+                  without hiding anything from a reader who cannot hover. Below
+                  the breakpoint there is no hover, so it is simply always
+                  shown. */}
+              <span className="block overflow-hidden text-[11px] leading-snug text-zinc-500 md:max-h-0 md:opacity-0 md:transition-[max-height,opacity] md:duration-150 md:group-hover:mt-1.5 md:group-hover:max-h-32 md:group-hover:opacity-100 md:group-focus-visible:mt-1.5 md:group-focus-visible:max-h-32 md:group-focus-visible:opacity-100">
+                <span className="mt-1.5 block md:mt-0">stops {layer.stops}</span>
+                {layer.also_called && (
+                  <span className="mt-0.5 block text-[10px] text-zinc-600">{layer.also_called}</span>
+                )}
+                {locked && (
+                  <span className="mt-1 block text-amber-300">locked: {layer.why_not}</span>
+                )}
+              </span>
+            </button>
           )
         })}
       </div>
