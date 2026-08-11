@@ -240,7 +240,9 @@ The continuous integration badge is the worked example. It reports that 34 of 34
 
 ### Named Rules
 
-**The One Family Rule.** One monospace family, everywhere, at every size. A second face would make this look like a product with a brand rather than an instrument with a readout, and the argument the page is making depends on the second reading.
+**The One Family Rule.** One monospace family everywhere, at every size, with exactly one exception: the assistant's reply. A second face used freely would make this look like a product with a brand rather than an instrument with a readout, and the argument the page makes depends on the second reading.
+
+The exception earns itself on the same logic. Every other string here is a readout: a label, a count, a record, a step, a latency. The reply is the only prose on the page, and setting prose in the trace's own face made the most consequential text look like more output. It takes a reading serif at 15px and 1.6 leading, capped at 68 characters, and it is the only place a second face or a second weight may appear. A backticked span inside it returns to the monospace, because a tool name is the machine's vocabulary rather than the sentence's, and it is set the way the trace sets the same word below.
 
 **The Two Registers Rule.** Scale speaks in the band and is silent in the console. Above the seam, Display and Headline exist precisely because a cold visitor has three minutes and needs one thing to land. Below the seam the range is 10px to 14px and hierarchy is carried by colour and position.
 

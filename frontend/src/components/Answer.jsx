@@ -17,15 +17,22 @@ function inline(text) {
     .filter(Boolean)
     .map((part, index) => {
       if (part.startsWith('**') && part.endsWith('**')) {
+        // Real weight, not a brighter tone. The prose is already the brightest
+        // text on the page, so colour has nothing left to say here, and a
+        // reading face has a bold cut drawn for exactly this.
         return (
-          <strong key={index} className="font-normal text-zinc-100">
+          <strong key={index} className="font-semibold">
             {part.slice(2, -2)}
           </strong>
         )
       }
       if (part.startsWith('`') && part.endsWith('`')) {
+        // Back to the monospace. A backticked span is a tool name or a field,
+        // which is the machine's vocabulary rather than the sentence's, and it
+        // is set the way the trace sets the same word a few hundred pixels
+        // below.
         return (
-          <code key={index} className="text-emerald-300">
+          <code key={index} className="font-mono text-[0.9em] text-emerald-300">
             {part.slice(1, -1)}
           </code>
         )
@@ -51,7 +58,11 @@ export function Answer({ text }) {
   }
 
   return (
-    <div className="space-y-2 px-3 py-3 leading-relaxed text-zinc-200">
+    // Set in the reading face, a step larger and looser than the console around
+    // it. A serif at 15px carries about the same apparent size as monospace at
+    // 14, and the extra leading is what a proportional face needs to hold a
+    // paragraph together.
+    <div className="max-w-[68ch] space-y-3 px-3 py-3 font-answer text-[15px] leading-[1.6] text-zinc-100">
       {blocks.map((block, index) =>
         Array.isArray(block) ? (
           <ul key={index} className="ml-4 list-disc space-y-1 marker:text-zinc-600">

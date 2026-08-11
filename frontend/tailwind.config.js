@@ -17,6 +17,24 @@ export default {
     extend: {
       fontFamily: {
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        // The one face that is not the monospace, for the one thing on the page
+        // that is not a readout. Everything else here is a log, a label, a
+        // count or a record; the assistant's reply is prose, and setting prose
+        // in the same face as the trace made the most consequential text on the
+        // page look like more output.
+        //
+        // A stack rather than a web font: no request, no flash of the wrong
+        // face, and the faces named are the ones already on each platform that
+        // were drawn for reading rather than for headlines.
+        answer: [
+          'Charter',
+          'Bitstream Charter',
+          'Iowan Old Style',
+          'Palatino Linotype',
+          'Georgia',
+          'ui-serif',
+          'serif',
+        ],
       },
       colors: {
         // Neutral. Hue 258 rather than zinc's 286, chroma climbing with
