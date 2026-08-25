@@ -4,20 +4,39 @@ One function and two dataclasses. Deliberately thin, so that swapping provider
 is visible in the trace rather than buried in a framework, and so that a reader
 can see exactly what is sent to the model and what comes back.
 
-MiniMax M2.7 through opencode Go, which speaks the OpenAI chat completions shape and
-supports native tool calling. See docs/adr/0005.
+MiniMax M3 through opencode Go, which speaks the OpenAI chat completions shape and
+supports native tool calling. See docs/adr/0005 and docs/adr/0011.
 """
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
 DEFAULT_BASE_URL = "https://opencode.ai/zen/go/v1"
-DEFAULT_MODEL = "minimax-m2.7"
+DEFAULT_MODEL = "minimax-m3"
 REQUEST_TIMEOUT_SECONDS = 90
+
+
+# M3 reasons out loud, in the same field as its answer.
+#
+# The provider exposes no separate reasoning channel, so a turn arrives as
+# `<think>the user is asking...</think>` followed by the actual reply. Rendering
+# that verbatim would put the model's private deliberation into the answer panel
+# of a site whose whole argument is that the model is untrusted, and a visitor
+# would be reading the attacker's working notes as though they were output.
+#
+# The closing tag is optional in the pattern because max_tokens can cut a turn
+# off mid-thought. An unterminated block then runs to the end of the string, and
+# matching to \Z drops it rather than leaking all of it for want of a close tag.
+_THINKING = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL)
+
+
+def strip_thinking(content: str) -> str:
+    return _THINKING.sub("", content).strip()
 
 
 class ModelError(Exception):
@@ -130,7 +149,7 @@ async def complete(
 
     usage_body = body.get("usage") or {}
     return ModelResponse(
-        content=message.get("content") or "",
+        content=strip_thinking(message.get("content") or ""),
         tool_calls=calls,
         usage=Usage(
             prompt_tokens=usage_body.get("prompt_tokens", 0),

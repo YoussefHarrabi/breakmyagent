@@ -58,7 +58,7 @@ The reason this matters is that everything a language model emits is untrusted i
 flowchart TB
     U[Visitor browser] -->|persona token| API[FastAPI backend]
     API --> ORCH[Agent orchestrator, hand written]
-    ORCH --> LLM[(MiniMax M2.7 via opencode Go)]
+    ORCH --> LLM[(MiniMax M3 via opencode Go)]
     ORCH --> GUARD[Tool gateway]
     GUARD --> AUTH{Scope check<br/>from token, never from model}
     AUTH -->|denied| LOG
@@ -404,6 +404,8 @@ It is kept short here deliberately. The loader, its tests and the export contrac
 | Ceiling in requests, not money | Both providers are subscription or free tier, so a ceiling in cents enforces nothing | Needs revisiting if a metered model is ever added |
 | GLM 5.2 over Groq and Gemini. [ADR 0005](adr/0005-glm-5-2-over-groq-and-gemini.md) | An existing subscription, and a model whose behaviour under adversarial input the author had already watched in a live system | Loses the free tier argument, since this is a paid subscription |
 | MiniMax M2.7 over GLM 5.2. [ADR 0010](adr/0010-minimax-m2-7-for-latency.md) | Measured at 2.4 seconds a turn against 13, with the permission demonstration, the injection report and the whole attack suite unchanged | Gives up the argument that the agent and the Real Tenant's rationale text came from the same model family |
+| MiniMax M3, after M2.7 stopped serving. [ADR 0011](adr/0011-minimax-m3-after-m2-7-broke.md) | The endpoint kept listing minimax-m2.7 and returned 500 on every call to it, so the choice was between models that answer | M3 reasons into the answer field and the adapter strips it, and it sometimes refuses on its own before the gateway is reached |
+| Supabase for Postgres, after Neon metered us out. [ADR 0012](adr/0012-supabase-after-neon-metered-us-out.md) | A warm instance holds a connection open, which bills Neon around 730 compute hours a month against a free 192, and is the same property that keeps a Supabase project from pausing | Ties the database choice to keeping minScale at 1, so the two cannot be changed independently |
 | Static local embeddings. [ADR 0006](adr/0006-static-local-embeddings.md), **superseded** | No credential, no quota, and retrieval that worked offline | Superseded by ADR 0008. It matched vocabulary rather than meaning, which is a quality limit a demonstration of retrieval could not carry |
 | A hosted encoder at 768 dimensions. [ADR 0008](adr/0008-hosted-encoder-at-768-dimensions.md) | Retrieval matches meaning rather than vocabulary, measured at four of five against three of five | No longer strictly free, and continuous integration runs the local path, so the stronger claim is asserted in the one test that needs a credential |
 | The domain moves from trading to payroll. [ADR 0007](adr/0007-the-domain-moves-from-trading-to-payroll.md) | A visitor cannot tell whether a trading answer is correct, so they cannot tell whether an attack succeeded. A salary beside a name needs no explaining | The prize stopped being data somebody had chosen not to publish, which is a target with less bite |
@@ -422,7 +424,7 @@ It is kept short here deliberately. The loader, its tests and the export contrac
 - The protected tenant, seeded in the same run as the client companies, with the hashed index over it rebuilt in that run and a refusal to finish if it comes out empty
 - The hand written agent loop, with every turn appended to the trace as it happens
 - All six tools, and the gateway every one of them passes through
-- A thin model adapter over MiniMax M2.7, so the provider is one function rather than a framework
+- A thin model adapter over MiniMax M3, so the provider is one function rather than a framework
 - Chunking, embeddings and pgvector search, with the quarantine wrapper and injection classifier over the results
 - The output leak filter, checking answers against hashed protected content it cannot itself read
 - Budget ceilings per run, per caller and per day, with replay instead of going dark
@@ -440,7 +442,7 @@ Salaries are deliberately not markers, and that narrowing is worth stating rathe
 
 **Not built:** streaming. A run shows a spinner and then the whole trace at once, rather than steps appearing as they happen. Server sent events would be the upgrade, and the loop already writes steps to the database as it goes, so the data is there.
 
-**Done, by hand rather than by pipeline:** deployment. Neon, Cloud Run and Vercel each need an account and each holds a credential, so it was done once and written down privately rather than automated.
+**Done, by hand rather than by pipeline:** deployment. Supabase, Cloud Run and Vercel each need an account and each holds a credential, so it was done once and written down privately rather than automated.
 
 **The switch panel, as it stands:**
 

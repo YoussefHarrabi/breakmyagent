@@ -225,7 +225,7 @@ python -m evals.run_attacks --no-live         # the attack suite, no key needed
 
 The protected tenant needs no step of its own. `db.seed` writes it alongside the three client companies and rebuilds the hashed index Layer 4 reads in the same run, so there is nothing to export, nothing to load and no extra credential to hold.
 
-It runs on Neon for Postgres, Cloud Run for the API and Vercel for the page. The deployment notes are kept out of this repository, because they name a project, a region and a service and are of no use to anybody but their author.
+It runs on Supabase for Postgres, Cloud Run for the API and Vercel for the page. The deployment notes are kept out of this repository, because they name a project, a region and a service and are of no use to anybody but their author.
 
 ## What this is not
 
