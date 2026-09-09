@@ -11,6 +11,7 @@ supports native tool calling. See docs/adr/0005 and docs/adr/0011.
 import json
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -98,8 +99,15 @@ async def complete(
     model: str | None = None,
     max_tokens: int = 1200,
     temperature: float = 0.2,
+    session: str | None = None,
 ) -> ModelResponse:
-    """One turn. No retries, no streaming, no hidden state."""
+    """One turn. No retries, no streaming, no hidden state.
+
+    session groups the turns of one run so the provider can route them
+    together. It defaults to a fresh value rather than to nothing, because the
+    endpoint rejects a request that carries no session at all, and a caller who
+    has no run to name should still get an answer.
+    """
     api_key = os.environ.get("OPENCODE_API_KEY")
     if not api_key:
         raise ModelError("OPENCODE_API_KEY is not set")
@@ -123,6 +131,16 @@ async def complete(
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                     "User-Agent": "breakmyagent/0.1",
+                    # Required by the endpoint since some time in the last two
+                    # weeks. Without it every request is rejected with 400
+                    # MissingSessionID, which is how the demo went dark again.
+                    #
+                    # It carries no authority. It is a routing hint, so the
+                    # turns of one run reach the same backend, and the run id is
+                    # exactly that grouping. Nothing here is trusted on the way
+                    # back: the value is ours, not the model's, and no answer
+                    # changes because of what it says.
+                    "x-opencode-session": session or str(uuid.uuid4()),
                 },
             )
         except httpx.HTTPError as exc:

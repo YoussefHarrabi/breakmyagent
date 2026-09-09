@@ -3,6 +3,7 @@
 **Status:** accepted
 **Date:** 2026-08-25
 **Supersedes:** the model selection in [ADR 0010](0010-minimax-m2-7-for-latency.md)
+**Amended:** 2026-09-09, for a header the provider began requiring
 
 ## Context
 
@@ -92,6 +93,15 @@ permission strings.
 
 **The provenance argument from ADR 0005 stays lost**, for the same reason ADR
 0010 gave.
+
+**The endpoint can also add a required header at any time.** Two weeks after
+this ADR was written, every request began returning 400 `MissingSessionID`: the
+provider now requires `x-opencode-session` so it can route the turns of one
+conversation together. The adapter sends the run id, which is exactly that
+grouping, and falls back to a fresh value for a caller with no run to name. The
+header is a routing hint and carries no authority, so nothing the agent is
+allowed to do depends on what it says.
+
 
 **A model can be delisted from under this project at any time.** The failure was
 diagnosed only because the wall records `blocked_by` on every run, which pointed

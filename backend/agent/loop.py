@@ -188,7 +188,7 @@ async def run_question(
         budget.start_iteration()
         turn_started = time.perf_counter()
         try:
-            response = await models.complete(messages, tools=schemas or None)
+            response = await models.complete(messages, tools=schemas or None, session=str(run_id))
         except models.ModelError as exc:
             result.verdict, result.blocked_by = "error", "model"
             result.answer = "The model could not be reached."
