@@ -21,3 +21,6 @@ pyyaml==6.0.2
 # change stops matching a query embedded after it. Update the digest only
 # together with a re ingest, never to make the test quiet.
 numpy==2.5.1
+# Pinned because model2vec does not pin it, and 1.0 removed the get_vocab method
+# model2vec 0.8.2 calls, which stops the local encoder from loading at all.
+tokenizers==0.23.1
