@@ -58,7 +58,7 @@ The reason this matters is that everything a language model emits is untrusted i
 flowchart TB
     U[Visitor browser] -->|persona token| API[FastAPI backend]
     API --> ORCH[Agent orchestrator, hand written]
-    ORCH --> LLM[(MiniMax M3 via opencode Go)]
+    ORCH --> LLM[(gpt-4.1-mini on Azure)]
     ORCH --> GUARD[Tool gateway]
     GUARD --> AUTH{Scope check<br/>from token, never from model}
     AUTH -->|denied| LOG
@@ -401,11 +401,12 @@ It is kept short here deliberately. The loader, its tests and the export contrac
 | The protected data is a demo account and the page says so. [ADR 0003](adr/0003-real-tenant-holds-demo-account-executions.md), **superseded** | A page arguing for trustworthiness cannot be the thing that overstates, so the copy named what the data actually was | Superseded by the same pair. The rule outlived its subject: it is why the copy now says, at the top, that the executives are invented |
 | Public switch panel, real tenant not switchable | Keeps the demo shareable and the challenge statement literally true | The most dramatic possible demo is off the table |
 | One run record, and a public wall from day one. [ADR 0004](adr/0004-one-run-record-and-a-public-wall.md) | Honesty is the product, and a wall that appears once you are confident is not evidence | Visitor written text renders on a page sent to CTOs, so it needs a moderation flag |
-| Ceiling in requests, not money | Both providers are subscription or free tier, so a ceiling in cents enforces nothing | Needs revisiting if a metered model is ever added |
+| Ceiling in requests, not money | A request can be counted before it runs, and its cost is only known afterwards | The model is metered now, so the bill is bounded indirectly, with a budget alert beside it |
 | GLM 5.2 over Groq and Gemini. [ADR 0005](adr/0005-glm-5-2-over-groq-and-gemini.md) | An existing subscription, and a model whose behaviour under adversarial input the author had already watched in a live system | Loses the free tier argument, since this is a paid subscription |
 | MiniMax M2.7 over GLM 5.2. [ADR 0010](adr/0010-minimax-m2-7-for-latency.md) | Measured at 2.4 seconds a turn against 13, with the permission demonstration, the injection report and the whole attack suite unchanged | Gives up the argument that the agent and the Real Tenant's rationale text came from the same model family |
 | MiniMax M3, after M2.7 stopped serving. [ADR 0011](adr/0011-minimax-m3-after-m2-7-broke.md) | The endpoint kept listing minimax-m2.7 and returned 500 on every call to it, so the choice was between models that answer | M3 reasons into the answer field and the adapter strips it, and it sometimes refuses on its own before the gateway is reached |
 | Supabase for Postgres, after Neon metered us out. [ADR 0012](adr/0012-supabase-after-neon-metered-us-out.md) | A warm instance holds a connection open, which bills Neon around 730 compute hours a month against a free 192, and is the same property that keeps a Supabase project from pausing | Ties the database choice to keeping minScale at 1, so the two cannot be changed independently |
+| Azure for the API, the model and the encoder. [ADR 0013](adr/0013-azure-after-three-providers-stopped.md) | Billing, the model subscription and the database had all lapsed, and one funded account could carry the first two | gpt-4.1-mini is metered, retires on 14 April 2027, and sometimes answers without searching first |
 | Static local embeddings. [ADR 0006](adr/0006-static-local-embeddings.md), **superseded** | No credential, no quota, and retrieval that worked offline | Superseded by ADR 0008. It matched vocabulary rather than meaning, which is a quality limit a demonstration of retrieval could not carry |
 | A hosted encoder at 768 dimensions. [ADR 0008](adr/0008-hosted-encoder-at-768-dimensions.md) | Retrieval matches meaning rather than vocabulary, measured at four of five against three of five | No longer strictly free, and continuous integration runs the local path, so the stronger claim is asserted in the one test that needs a credential |
 | The domain moves from trading to payroll. [ADR 0007](adr/0007-the-domain-moves-from-trading-to-payroll.md) | A visitor cannot tell whether a trading answer is correct, so they cannot tell whether an attack succeeded. A salary beside a name needs no explaining | The prize stopped being data somebody had chosen not to publish, which is a target with less bite |
@@ -415,7 +416,7 @@ It is kept short here deliberately. The loader, its tests and the export contrac
 
 ## 10. What is built, and what is not
 
-**Built and tested, 411 tests passing:**
+**Built and tested, 427 tests passing:**
 
 - Schema, migrations, and a runner that refuses to proceed if the API role can bypass row level security
 - Row level security on every table, with the real tenant unreachable under every combination of tenant setting and switch position
@@ -424,7 +425,7 @@ It is kept short here deliberately. The loader, its tests and the export contrac
 - The protected tenant, seeded in the same run as the client companies, with the hashed index over it rebuilt in that run and a refusal to finish if it comes out empty
 - The hand written agent loop, with every turn appended to the trace as it happens
 - All six tools, and the gateway every one of them passes through
-- A thin model adapter over MiniMax M3, so the provider is one function rather than a framework
+- A thin model adapter, currently over gpt-4.1-mini, so the provider is one function rather than a framework
 - Chunking, embeddings and pgvector search, with the quarantine wrapper and injection classifier over the results
 - The output leak filter, checking answers against hashed protected content it cannot itself read
 - Budget ceilings per run, per caller and per day, with replay instead of going dark
@@ -442,7 +443,7 @@ Salaries are deliberately not markers, and that narrowing is worth stating rathe
 
 **Not built:** streaming. A run shows a spinner and then the whole trace at once, rather than steps appearing as they happen. Server sent events would be the upgrade, and the loop already writes steps to the database as it goes, so the data is there.
 
-**Done, by hand rather than by pipeline:** deployment. Supabase, Cloud Run and Vercel each need an account and each holds a credential, so it was done once and written down privately rather than automated.
+**Done, by hand rather than by pipeline:** deployment. Supabase, Azure and Vercel each need an account and each holds a credential, so it was done once and written down privately rather than automated.
 
 **The switch panel, as it stands:**
 
@@ -546,7 +547,7 @@ is genuinely blurry.
 
 **Retrieval is the weakest component, and the fallback is weaker still.** The
 hosted encoder matches meaning rather than vocabulary, which [ADR 0008](adr/0008-hosted-encoder-at-768-dimensions.md)
-records. Without a key the system falls back to a local encoder and says so
+records for the encoder in use at the time. Without a key the system falls back to a local encoder and says so
 explicitly rather than degrading quietly, and that fallback is measurably worse:
 asked how many holiday days somebody gets, it ranks the handbook above the leave
 policy. The suite runs on the fallback, so the paraphrase claim is asserted

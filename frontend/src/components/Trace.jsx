@@ -301,8 +301,7 @@ export function BudgetBar({ budget, allowance }) {
           </>
         )}
         <span className="block text-zinc-600">
-          cost is an estimate. The provider is a flat rate subscription, so there is no per token
-          price to read.
+          cost is an estimate from a nominal rate per token, not a figure from the provider's bill.
         </span>
       </div>
     </section>

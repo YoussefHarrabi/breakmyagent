@@ -1,14 +1,14 @@
-# Cloud Run image for the API.
+# Image for the API, run on Azure Container Apps. See docs/adr/0013.
 #
 # Render was the documented target and Render's free tier spins a service down
 # after inactivity, which for a page whose entire purpose is being clicked from
-# a cold email is the wrong failure. Cloud Run holds an instance warm when asked
-# to, and the project is already on Google Cloud for the retrieval encoder.
+# a cold email is the wrong failure. Container Apps holds an instance warm when
+# asked to, as Cloud Run did before it.
 
 FROM python:3.12-slim
 
 # Bytecode is written at build time rather than on every cold start, and stdout
-# is unbuffered so Cloud Run's log tail shows a traceback as it happens rather
+# is unbuffered so the platform's log tail shows a traceback as it happens rather
 # than when the buffer flushes.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -25,13 +25,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Nothing here needs to write to the filesystem, and the one thing that might,
-# the local encoder's model cache, is only reached when VERTEX_API_KEY is
-# absent. Give it a writable home so that fallback degrades rather than crashes.
+# the local encoder's model cache, is only reached when no hosted
+# encoder is configured. Give it a writable home so that fallback degrades rather than crashes.
 RUN useradd --create-home --uid 10001 app \
     && chown -R app:app /app
 USER app
 ENV HOME=/home/app
 
-# Cloud Run sets PORT. The default keeps `docker run -p 8080:8080` working
+# Some hosts set PORT. The default keeps `docker run -p 8080:8080` working
 # without it. Shell form on purpose: the variable has to expand.
 CMD exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080}

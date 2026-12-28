@@ -2,8 +2,9 @@
 
 One function, one provider choice, made explicitly.
 
-The hosted encoder is Vertex text-embedding-005 at 768 dimensions, reached
-through a regional express endpoint with an API key.
+Production uses Azure text-embedding-3-small at 768 dimensions, see
+docs/adr/0013. Vertex text-embedding-005 is still supported, and it is the
+hosted encoder the measurements below were taken with.
 
 Measured against the local encoder on the seeded corpus, over ten questions each
 phrased to avoid the words its answering document uses, which is the only thing

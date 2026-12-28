@@ -18,9 +18,10 @@ from dataclasses import dataclass, field
 
 LAYER = "layer5:budget"
 
-# The provider is a flat rate subscription, so there is no per token price to
-# read. This is a nominal rate purely so the bar shows a number that moves in
-# proportion to real usage. It is an estimate and the interface says so.
+# A nominal rate, not the provider's price, purely so the bar shows a number that
+# moves in proportion to real usage. The provider is metered and charges input
+# and output differently, so the bill is the only real figure. This is an
+# estimate and the interface says so.
 NOMINAL_CENTS_PER_1K_TOKENS = 0.02
 
 

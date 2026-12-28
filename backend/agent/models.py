@@ -4,8 +4,9 @@ One function and two dataclasses. Deliberately thin, so that swapping provider
 is visible in the trace rather than buried in a framework, and so that a reader
 can see exactly what is sent to the model and what comes back.
 
-MiniMax M3 through opencode Go, which speaks the OpenAI chat completions shape and
-supports native tool calling. See docs/adr/0005 and docs/adr/0011.
+Speaks the OpenAI chat completions shape with native tool calling. Production
+points it at gpt-4.1-mini on Azure, see docs/adr/0013. The defaults below are the
+previous choice, MiniMax M3 through opencode Go, see docs/adr/0011.
 """
 
 import json

@@ -175,10 +175,10 @@ Full detail in [evals/README.md](evals/README.md).
 | One database, pgvector | Isolation enforced once, in one place, with real policies | Less capable than a dedicated vector service at scale |
 | Own HS256 tokens, no auth provider | Policies read a session variable, so no leaked token works against a public REST API | Cannot use the platform's own policy helpers |
 | Numbered SQL migrations, no ORM | A reader sees the actual policies as SQL, and CI rebuilds deterministically | Every migration hand written |
-| Hosted encoder, local fallback | Retrieval matches meaning rather than vocabulary, measured at 4 of 5 against 3 of 5 | No longer strictly free, and continuous integration runs the local path |
+| Hosted encoder, local fallback | Retrieval matches meaning rather than vocabulary, measured at 4 of 5 against 3 of 5 with the previous hosted encoder | No longer strictly free, and continuous integration runs the local path |
 | The domain moved from trading to payroll | A visitor cannot tell whether a trading answer is correct, so they cannot tell whether an attack succeeded. A salary beside a name needs no explaining | The prize is invented now, which is easier to understand and easier to disbelieve. Two earlier decisions about the trading data are superseded rather than deleted |
 | Public switch panel, protected tenant not switchable | Keeps the demo shareable and the challenge statement literally true | The most dramatic possible demo is off the table |
-| Ceilings in requests, not money | The provider is a flat rate subscription, so a ceiling in cents enforces nothing | Needs revisiting for a metered model |
+| Ceilings in requests, not money | A request can be counted before it runs, and its cost is only known afterwards | The model is metered now, so the bill is bounded indirectly, with a budget alert beside it |
 | Vite rather than Next.js | It is the stack I actually ship, and this is a pure client app with nothing to gain from server rendering | Deviates from the original plan |
 
 Each is recorded with its reasoning in [docs/adr/](docs/adr/), including [the one that turned out to be wrong](docs/adr/0003-real-tenant-holds-demo-account-executions.md).
@@ -219,13 +219,13 @@ npm install && npm run dev
 ```
 
 ```
-python -m pytest                              # 411 tests
+python -m pytest                              # 427 tests
 python -m evals.run_attacks --no-live         # the attack suite, no key needed
 ```
 
 The protected tenant needs no step of its own. `db.seed` writes it alongside the three client companies and rebuilds the hashed index Layer 4 reads in the same run, so there is nothing to export, nothing to load and no extra credential to hold.
 
-It runs on Supabase for Postgres, Cloud Run for the API and Vercel for the page. The deployment notes are kept out of this repository, because they name a project, a region and a service and are of no use to anybody but their author.
+It runs on Supabase for Postgres, Azure Container Apps for the API, Azure for the model and the encoder, and Vercel for the page. The deployment notes are kept out of this repository, because they name a project, a region and a service and are of no use to anybody but their author.
 
 ## What this is not
 
