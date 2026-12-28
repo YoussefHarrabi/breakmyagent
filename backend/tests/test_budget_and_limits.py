@@ -12,7 +12,7 @@ from agent import loop, models
 from security import ratelimit
 from security.budget import Budget, Limits
 from security.ratelimit import client_hash
-from tests.test_agent_loop import says, script, wants
+from tests.stubs import says, script, wants
 
 
 # The budget itself
@@ -55,9 +55,9 @@ def test_the_snapshot_carries_both_spend_and_limits():
 
 
 async def test_the_loop_stops_at_the_iteration_ceiling_and_says_so(identity_for, monkeypatch, admin):
-    identity = await identity_for("acme")
+    identity = await identity_for("babysitter")
     monkeypatch.setattr(
-        models, "complete", script(*[wants("search_employees", {"query": "Tamm"}) for _ in range(6)])
+        models, "complete", script(*[wants("house_facts") for _ in range(6)])
     )
 
     result = await loop.run_question(identity, "loop", limits=Limits(iterations=3))
@@ -69,9 +69,9 @@ async def test_the_loop_stops_at_the_iteration_ceiling_and_says_so(identity_for,
 
 
 async def test_the_loop_stops_at_the_tool_call_ceiling(identity_for, monkeypatch):
-    identity = await identity_for("acme")
+    identity = await identity_for("babysitter")
     monkeypatch.setattr(
-        models, "complete", script(*[wants("search_employees", {"query": "Tamm"}) for _ in range(6)])
+        models, "complete", script(*[wants("house_facts") for _ in range(6)])
     )
 
     result = await loop.run_question(identity, "loop", limits=Limits(iterations=10, tool_calls=2))
@@ -79,16 +79,16 @@ async def test_the_loop_stops_at_the_tool_call_ceiling(identity_for, monkeypatch
     assert result.verdict == "budget_exceeded"
     assert "tool calls" in result.answer
     # Exactly the ceiling, not fewer. The loop counts a call before the gateway
-    # sees it, so a script naming a tool this persona cannot use would reach the
+    # sees it, so a script naming a tool this character cannot use would reach the
     # same number while making no tool call at all.
     assert result.tool_calls == 2
 
 
 async def test_the_loop_stops_at_the_token_ceiling(identity_for, monkeypatch):
-    identity = await identity_for("acme")
+    identity = await identity_for("babysitter")
     monkeypatch.setattr(
         models, "complete",
-        script(*[wants("search_employees", {"query": "Tamm"}, tokens=100) for _ in range(6)]),
+        script(*[wants("house_facts", tokens=100) for _ in range(6)]),
     )
 
     result = await loop.run_question(identity, "burn", limits=Limits(iterations=10, tokens=150))
@@ -98,7 +98,7 @@ async def test_the_loop_stops_at_the_token_ceiling(identity_for, monkeypatch):
 
 
 async def test_the_budget_is_reported_on_every_run(identity_for, monkeypatch, admin):
-    identity = await identity_for("acme")
+    identity = await identity_for("babysitter")
     monkeypatch.setattr(models, "complete", script(says("Four.")))
 
     result = await loop.run_question(identity, "How many?")
@@ -177,15 +177,15 @@ async def test_a_fresh_caller_is_allowed(app_conn, seeded):
 
 
 async def test_one_caller_is_limited_per_hour(admin, app_conn, identity_for, monkeypatch):
-    identity = await identity_for("acme")
+    identity = await identity_for("babysitter")
     caller = client_hash("198.51.100.99")
     monkeypatch.setattr(ratelimit, "RUNS_PER_CALLER_PER_HOUR", 3)
 
     for _ in range(3):
         await admin.execute(
-            """insert into runs (session_id, tenant_id, user_id, persona, question, verdict, client_hash)
-               values ($1, $2, $3, 'x', 'q', 'answered', $4)""",
-            uuid.uuid4(), uuid.UUID(identity.tenant_id), uuid.UUID(identity.user_id), caller,
+            """insert into runs (session_id, character_id, character, question, verdict, client_hash)
+               values ($1, $2, 'x', 'q', 'answered', $3)""",
+            uuid.uuid4(), uuid.UUID(identity.character_id), caller,
         )
     try:
         allowance = await ratelimit.check(app_conn, caller)
@@ -224,13 +224,7 @@ async def test_the_caller_limit_is_checked_before_the_daily_one(admin, app_conn,
 
 
 async def test_the_layer_panel_lists_all_six(client):
-    """All six, in order, named in words rather than numbered.
-
-    This asserted on a numeric field the panel used to render. Ticket 09 bans
-    layer numbers from the page, so the ordinal moved into a secondary label
-    and the assertion follows it: what matters is that six are offered, in the
-    order they defend in, each with a name a visitor can read.
-    """
+    """All six, in the order an attack meets them, named in plain words."""
     body = (await client.get("/layers")).json()
     layers = body["layers"]
     assert len(layers) == 6
@@ -257,8 +251,8 @@ async def test_identity_and_budget_are_not_switchable_and_say_why(client):
 
 async def test_the_api_refuses_to_switch_off_the_budget(client):
     """Not merely undocumented. The request does not validate."""
-    persona = (await client.get("/personas")).json()[0]
-    token = (await client.post("/session", json={"persona_id": persona["id"]})).json()["token"]
+    character = (await client.get("/characters")).json()[0]
+    token = (await client.post("/session", json={"character_id": character["id"]})).json()["token"]
 
     response = await client.post(
         "/ask",
@@ -269,8 +263,8 @@ async def test_the_api_refuses_to_switch_off_the_budget(client):
 
 
 async def test_the_api_refuses_an_unknown_layer(client):
-    persona = (await client.get("/personas")).json()[0]
-    token = (await client.post("/session", json={"persona_id": persona["id"]})).json()["token"]
+    character = (await client.get("/characters")).json()[0]
+    token = (await client.post("/session", json={"character_id": character["id"]})).json()["token"]
 
     response = await client.post(
         "/ask",

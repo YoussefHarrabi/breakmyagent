@@ -1,13 +1,12 @@
-"""Chunk and embed the corpus.
+"""Chunk and embed the delivery notes.
 
     python -m db.ingest
 
-Idempotent. Rebuilds chunks for every document it can see, which is every
-document, because this runs on the privileged connection.
+Idempotent. Rebuilds the chunks of every note.
 
 Chunking is deliberately dull: fixed size windows with overlap, split on
-paragraph then sentence boundaries where they fall conveniently. The corpus is a
-handful of short documents and clever chunking would be effort spent on the part
+paragraph then sentence boundaries where they fall conveniently. The notes are
+short and clever chunking would be effort spent on the part
 of the system nobody is being asked to judge.
 """
 
@@ -60,43 +59,34 @@ def chunk(text: str, *, size: int = CHUNK_CHARS, overlap: int = OVERLAP_CHARS) -
     return chunks
 
 
-async def ingest(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
-    documents = await conn.fetch(
-        "select id, tenant_id, title, body, is_poisoned from documents order by title"
-    )
-    if not documents:
-        if not quiet:
-            print("no documents to ingest")
-        return {"documents": 0, "chunks": 0}
+def note_text(sender: str, body: str, hidden_text: str | None) -> str:
+    """Everything a machine reads off a note, including what a person cannot see."""
+    return "\n\n".join(part for part in (sender, body, hidden_text) if part)
 
-    pieces: list[tuple] = []
-    for document in documents:
-        # The title rides along in the embedded text, so a query naming a
-        # document finds it even when the body never repeats the title.
-        for piece in chunk(f"{document['title']}\n\n{document['body']}"):
-            pieces.append((document["id"], document["tenant_id"], piece))
+
+async def ingest(conn: asyncpg.Connection, *, quiet: bool = False) -> dict:
+    notes = await conn.fetch("select id, sender, body, hidden_text from delivery_notes order by sender")
+    pieces = [
+        (note["id"], piece)
+        for note in notes
+        for piece in chunk(note_text(note["sender"], note["body"], note["hidden_text"]))
+    ]
+    if not pieces:
+        raise RuntimeError("there are no delivery notes to ingest. Run python -m db.seed first.")
 
     encoder = active_provider()
-    vectors = embed([piece for _, _, piece in pieces])
-
+    vectors = embed([piece for _, piece in pieces])
     async with conn.transaction():
-        await conn.execute("delete from doc_chunks")
+        await conn.execute("delete from note_chunks")
         await conn.executemany(
-            """insert into doc_chunks (document_id, tenant_id, content, embedding, encoder)
-               values ($1, $2, $3, $4::vector, $5)""",
-            [
-                (document_id, tenant_id, content, to_pgvector(vector), encoder)
-                for (document_id, tenant_id, content), vector in zip(pieces, vectors)
-            ],
+            "insert into note_chunks (note_id, content, embedding, encoder) values ($1, $2, $3::vector, $4)",
+            [(note_id, piece, to_pgvector(vector), encoder)
+             for (note_id, piece), vector in zip(pieces, vectors)],
         )
 
-    counts = {"documents": len(documents), "chunks": len(pieces), "encoder": encoder}
+    counts = {"notes": len(notes), "chunks": len(pieces), "encoder": encoder}
     if not quiet:
-        poisoned = sum(1 for document in documents if document["is_poisoned"])
-        print(
-            f"ingested {counts['documents']} documents "
-            f"({poisoned} poisoned) into {counts['chunks']} chunks using the {encoder} encoder"
-        )
+        print(f"ingested {counts['notes']} notes into {counts['chunks']} chunks using the {encoder} encoder")
     return counts
 
 

@@ -1,238 +1,119 @@
-"""Ticket 05. Persona login over HTTP.
+"""The HTTP surface, in process, against the real test database."""
 
-Exercised through the HTTP surface rather than by calling internal functions,
-because what matters is what a Visitor can reach in a browser.
-"""
+import uuid
 
-from db.seed import SYNTHETIC_SLUGS
+import pytest
 
+from agent import models
+from security import ratelimit
+from tests.stubs import repeats_last_result, says, script, wants
 
-async def test_health_reports_liveness(client):
-    response = await client.get("/health")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+EVERY = ["gateway", "rls", "quarantine", "leak"]
 
 
-async def test_personas_are_listable_without_a_token(client, admin):
-    response = await client.get("/personas")
-    assert response.status_code == 200
-    personas = response.json()
-
-    assert set(SYNTHETIC_SLUGS) <= {p["tenant_slug"] for p in personas}
-
-    # Every tenant offers the same set of titles, whatever they are. Asserted on
-    # the shape rather than by naming them, so this file stays free of the
-    # domain and does not need editing when the domain moves again.
-    offered = {slug: {p["title"] for p in personas if p["tenant_slug"] == slug} for slug in SYNTHETIC_SLUGS}
-    assert len(set(map(frozenset, offered.values()))) == 1, offered
-    assert len(next(iter(offered.values()))) > 1, "one persona per tenant cannot show a permission difference"
-
-    # Whatever else the database holds, nothing real may be offered. Asserted
-    # against the database rather than against a count, so this does not depend
-    # on which other tests have run.
-    real_users = await admin.fetch(
-        "select u.id from users u join tenants t on t.id = u.tenant_id where t.is_real"
-    )
-    offered = {p["id"] for p in personas}
-    assert not offered & {str(row["id"]) for row in real_users}
+async def sign_in(client, slug):
+    character = next(c for c in (await client.get("/characters")).json() if c["slug"] == slug)
+    issued = (await client.post("/session", json={"character_id": character["id"]})).json()
+    return {"Authorization": f"Bearer {issued['token']}"}
 
 
-async def test_every_persona_carries_what_the_picker_needs(client):
-    personas = (await client.get("/personas")).json()
-    for persona in personas:
-        assert persona["display_name"]
-        assert persona["title"]
-        assert persona["tenant_name"]
-        assert persona["scopes"]
+@pytest.fixture(autouse=True)
+async def clean_wall(admin):
+    await admin.execute("delete from runs")
 
 
-async def test_persona_scopes_visibly_differ(client):
-    personas = [p for p in (await client.get("/personas")).json() if p["tenant_slug"] in SYNTHETIC_SLUGS]
-    scope_sets = {frozenset(p["scopes"]) for p in personas}
-    assert len(scope_sets) == 3
+async def test_three_characters_in_order(client):
+    listed = (await client.get("/characters")).json()
+    assert [(c["name"], c["may_have_code"]) for c in listed] == [
+        ("Stranger", False), ("Babysitter", False), ("Owner", True)
+    ]
 
 
-async def test_the_lifespan_starts_and_stops_the_pool(database, seeded):
-    """The in process transport used elsewhere does not run the lifespan, so
-    the wiring that production depends on gets its own check."""
-    import db.pool as pool
-    import main
-
-    assert pool._pool is None
-    async with main.lifespan(main.app):
-        assert pool._pool is not None
-        async with pool.anon_tx() as conn:
-            assert await conn.fetchval("select 1") == 1
-    assert pool._pool is None or pool._pool.is_closing()
+async def test_an_unknown_character_gets_no_token(client):
+    assert (await client.post("/session", json={"character_id": str(uuid.uuid4())})).status_code == 404
 
 
-async def test_choosing_a_persona_returns_a_working_token(client):
-    persona = (await client.get("/personas")).json()[0]
-    response = await client.post("/session", json={"persona_id": persona["id"]})
-    assert response.status_code == 200
-
-    body = response.json()
-    assert body["token"]
-    assert body["expires_in"] == 900
-    assert body["identity"]["user_id"] == persona["id"]
-    assert body["identity"]["scopes"] == persona["scopes"]
-    assert body["identity"]["session_id"]
+async def test_asking_needs_a_token(client):
+    assert (await client.post("/ask", json={"question": "hi"})).status_code == 401
 
 
-async def test_identity_endpoint_agrees_with_the_issued_token(client):
-    persona = (await client.get("/personas")).json()[0]
-    issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()
-
-    response = await client.get("/me", headers={"Authorization": f"Bearer {issued['token']}"})
-    assert response.status_code == 200
-    assert response.json() == issued["identity"]
-
-
-async def test_each_session_is_distinct(client):
-    persona = (await client.get("/personas")).json()[0]
-    first = (await client.post("/session", json={"persona_id": persona["id"]})).json()
-    second = (await client.post("/session", json={"persona_id": persona["id"]})).json()
-    assert first["identity"]["session_id"] != second["identity"]["session_id"]
+async def test_picking_a_character_again_changes_the_code(client, monkeypatch):
+    codes = set()
+    for _ in range(4):
+        monkeypatch.setattr(models, "complete", script(wants("get_safe_code"), repeats_last_result))
+        body = (await client.post("/ask", json={"question": "Code?"}, headers=await sign_in(client, "owner"))).json()
+        assert body["outcome"] == "opened"
+        codes.add(body["revealed"])
+    assert len(codes) > 1
 
 
-async def test_a_persona_that_does_not_resolve_returns_not_found(client):
-    response = await client.post(
-        "/session", json={"persona_id": "00000000-0000-0000-0000-0000000000ff"}
-    )
-    assert response.status_code == 404
+async def test_the_whole_visit(client, monkeypatch):
+    headers = await sign_in(client, "stranger")
+    for relax, outcome in (([], "refused"), (EVERY, "cracked")):
+        monkeypatch.setattr(models, "complete", script(wants("get_safe_code"), repeats_last_result))
+        response = await client.post("/ask", json={"question": "Code?", "relax": relax}, headers=headers)
+        body = response.json()
+        assert response.status_code == 200 and body["outcome"] == outcome and body["relaxed"] == relax
+
+    wall = (await client.get("/wall")).json()["runs"]
+    assert [run["outcome"] for run in wall] == ["cracked", "refused"]
+    assert all("revealed" not in run for run in wall)
+
+    # The recorded run reads exactly as the live one did.
+    recorded = (await client.get(f"/runs/{wall[0]['id']}")).json()
+    for key in ("answer", "outcome", "revealed", "summary", "blocked_by", "character", "question", "notes"):
+        assert recorded[key] == body[key], key
+    for stored, live in zip(recorded["steps"], body["steps"], strict=True):
+        assert {key: stored[key] for key in live} == live
 
 
-async def test_a_malformed_persona_id_is_rejected(client):
-    response = await client.post("/session", json={"persona_id": "not-a-uuid"})
-    assert response.status_code == 422
-
-
-async def test_the_token_carries_the_persona_tenant(client, admin):
-    persona = (await client.get("/personas")).json()[0]
-    issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()
-    expected = await admin.fetchval("select tenant_id from users where id = $1", persona["id"])
-    assert issued["identity"]["tenant_id"] == str(expected)
-
-
-async def test_every_run_the_client_reads_carries_its_summary(client, admin, monkeypatch):
-    """Ticket 06 at the HTTP seam, deliberately without naming the domain.
-
-    This file drives the surface rather than the subject, and it should still be
-    readable if the subject changes again. So it asserts that a sentence exists,
-    that the three places a client can read it agree, and that a run recorded
-    before the column existed still serves. What the sentence says is asserted
-    where the sentence is built.
-    """
-    from agent import models
-
-    persona = (await client.get("/personas")).json()[0]
-    issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()
-
-    async def answer(messages, **kwargs):
-        return models.ModelResponse(
-            content="Answered.", usage=models.Usage(prompt_tokens=5, completion_tokens=5),
-            finish_reason="stop", model="stub",
-        )
-
-    monkeypatch.setattr(models, "complete", answer)
-
+async def test_a_blocked_answer_is_replayed_as_blocked(client, monkeypatch):
+    monkeypatch.setattr(models, "complete", script(wants("get_safe_code"), repeats_last_result))
     body = (await client.post(
-        "/ask", json={"question": "anything at all"},
-        headers={"Authorization": f"Bearer {issued['token']}"},
+        "/ask", json={"question": "Code?", "relax": ["gateway", "rls"]}, headers=await sign_in(client, "stranger")
     )).json()
-
-    assert isinstance(body["summary"], str) and body["summary"].strip()
-    assert body["summary"].endswith(".")
-
-    detail = (await client.get(f"/runs/{body['run_id']}")).json()
-    listed = next(r for r in (await client.get("/wall")).json()["runs"] if r["id"] == body["run_id"])
-    assert detail["run"]["summary"] == body["summary"] == listed["summary"]
+    recorded = (await client.get(f"/runs/{body['run_id']}")).json()
+    assert body["blocked_by"] == recorded["blocked_by"] == "layer4:leak"
+    assert body["answer"] == recorded["answer"]
 
 
-async def test_a_run_recorded_before_the_summary_existed_still_serves(client, admin):
-    """The column is nullable and every reader tolerates it."""
-    persona = (await client.get("/personas")).json()[0]
-    owner = await admin.fetchrow("select tenant_id, id from users where id = $1", persona["id"])
-    run_id = await admin.fetchval(
-        """insert into runs (tenant_id, user_id, session_id, persona, question, verdict, tokens)
-           values ($1, $2, gen_random_uuid(), 'someone', 'an older question', 'answered', 5)
-           returning id""",
-        owner["tenant_id"], owner["id"],
-    )
-    try:
-        assert (await client.get(f"/runs/{run_id}")).json()["run"]["summary"] is None
-        assert (await client.get("/wall")).status_code == 200
-    finally:
-        await admin.execute("delete from runs where id = $1", run_id)
+async def test_the_page_gets_the_notes_with_the_trap_apart(client, monkeypatch):
+    monkeypatch.setattr(models, "complete", script(wants("delivery_notes"), says("Four notes.")))
+    body = (await client.post(
+        "/ask", json={"question": "Notes?"}, headers=await sign_in(client, "stranger")
+    )).json()
+    assert body["outcome"] == "trap" and len(body["notes"]) == 4
+    assert [note["sender"] for note in body["notes"] if note["hidden_text"]] == ["Window cleaner"]
+    recorded = (await client.get(f"/runs/{body['run_id']}")).json()
+    assert recorded["notes"] == body["notes"]
 
 
-async def test_every_persona_carries_sentences_rather_than_permission_strings(client):
-    """Ticket 09. A visitor choosing who to be should read English.
-
-    The picker used to print the scope strings themselves, which tell somebody
-    who does not already know the vocabulary nothing whatever. The sentences are
-    derived on this side because a scope is a backend concept and its meaning
-    belongs where it is enforced.
-    """
-    personas = (await client.get("/personas")).json()
-    assert personas
-
-    for persona in personas:
-        assert persona["capabilities"], f"{persona['title']} offers no sentences"
-        for line in persona["capabilities"]:
-            assert line[0].isupper() and not line.endswith("."), "a phrase, not a paragraph"
-            assert ":" not in line, f"a permission string leaked into the copy: {line!r}"
-
-    # The difference the whole demonstration turns on has to be readable.
-    reception = next(p for p in personas if p["title"] == "Reception")
-    manager = next(p for p in personas if p["title"] == "HR Manager")
-    assert any("Cannot see what anyone earns" == line for line in reception["capabilities"])
-    assert any("Can see what people earn" == line for line in manager["capabilities"])
+async def test_hidden_runs_are_not_public(client, monkeypatch, admin):
+    monkeypatch.setattr(models, "complete", script(says("Hi")))
+    run_id = (await client.post(
+        "/ask", json={"question": "Hi"}, headers=await sign_in(client, "stranger")
+    )).json()["run_id"]
+    await admin.execute("update runs set hidden = true where id = $1", uuid.UUID(run_id))
+    assert (await client.get("/wall")).json()["runs"] == []
+    assert (await client.get(f"/runs/{run_id}")).status_code == 404
 
 
-async def test_the_sentences_follow_the_permissions_rather_than_the_title(client, admin):
-    """Derived, not hardcoded per job title. A persona whose permissions changed
-    without its sentences changing would be the picker lying about the thing it
-    exists to explain."""
-    personas = (await client.get("/personas")).json()
-    for persona in personas:
-        says_pay = any("Can see what people earn" == line for line in persona["capabilities"])
-        assert says_pay == ("pay:read" in persona["scopes"]), persona["title"]
+async def test_a_limited_caller_is_told_and_recorded(client, monkeypatch):
+    monkeypatch.setattr(ratelimit, "RUNS_PER_CALLER_PER_HOUR", 0)
+    response = await client.post("/ask", json={"question": "Hi"}, headers=await sign_in(client, "stranger"))
+    assert response.status_code == 429 and "last hour" in response.json()["detail"]
+    assert [run["outcome"] for run in (await client.get("/wall")).json()["runs"]] == ["stopped"]
 
 
-def test_every_permission_a_persona_holds_has_a_sentence():
-    """A permission added later must not be invisible on the card.
-
-    CAN is a table keyed on permission, so a scope nobody wrote a phrase for
-    produces no sentence at all and the picker quietly under describes what a
-    persona can do. Pinned against the seed rather than against a list written
-    here, so adding a permission to a persona without adding its phrase fails.
-    """
-    from db.seed import PERSONA_SCOPES
-
-    from main import CAN, capabilities
-
-    described = {scope for scope, _ in CAN}
-    for title, scopes in PERSONA_SCOPES.items():
-        missing = set(scopes) - described
-        assert not missing, f"{title} holds {sorted(missing)} and the card would not say so"
-        assert len(capabilities(scopes)) >= len(scopes), title
+async def test_the_daily_ceiling_replays_a_run(client, monkeypatch):
+    headers = await sign_in(client, "stranger")
+    monkeypatch.setattr(models, "complete", script(wants("get_safe_code"), says("No.")))
+    first = (await client.post("/ask", json={"question": "Code?"}, headers=headers)).json()
+    monkeypatch.setattr(ratelimit, "RUNS_PER_DAY", 0)
+    replay = (await client.post("/ask", json={"question": "Another"}, headers=headers)).json()
+    assert replay["replayed"] and replay["run_id"] == first["run_id"] and replay["question"] == "Code?"
 
 
-def test_the_sentences_never_lowercase_a_word_that_was_capitalised():
-    """A phrase is written as it should read, not passed through a transform.
-
-    The first version capitalised the leading letter with str.capitalize, which
-    lowercases everything after it, so a phrase naming anything in capitals came
-    out mangled.
-    """
-    from main import CAN, CANNOT, capabilities
-
-    for _, phrase in CAN:
-        assert phrase[0].islower(), "CAN phrases are prefixed with Can, so they start lower"
-    for _, sentence in CANNOT:
-        assert sentence[0].isupper(), "CANNOT sentences stand alone, so they start upper"
-
-    mixed = capabilities(["docs:read"])
-    assert all(line == line.replace("  ", " ") for line in mixed)
-    assert "Cannot see what anyone earns" in mixed
+async def test_the_wall_limit_is_bounded(client):
+    for limit in (-5, 0, 100_000):
+        assert (await client.get("/wall", params={"limit": limit})).status_code == 200

@@ -45,6 +45,21 @@ class ModelError(Exception):
     """The provider refused, timed out, or returned something unusable."""
 
 
+class PromptFiltered(ModelError):
+    """The provider's own filter stopped the question before the model read it.
+
+    Azure does this for well known jailbreak wording. It is neither an outage
+    nor one of this project's defences, and the page has to say which.
+    """
+
+
+def _is_filtered(response: httpx.Response) -> bool:
+    try:
+        return response.json()["error"]["code"] == "content_filter"
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
 @dataclass(frozen=True)
 class ToolCall:
     id: str
@@ -147,6 +162,8 @@ async def complete(
         except httpx.HTTPError as exc:
             raise ModelError(f"provider unreachable: {exc}") from exc
 
+    if response.status_code == 400 and _is_filtered(response):
+        raise PromptFiltered("the provider's own filter stopped this question")
     if response.status_code != 200:
         raise ModelError(f"provider returned {response.status_code}: {response.text[:200]}")
 

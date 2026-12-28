@@ -3,8 +3,8 @@
 Every tool call passes through one function before execution. Nothing else in
 the system may call a handler directly.
 
-The rule it enforces: model output never determines access. The tenant and the
-scopes come from the signed token on the request. The model supplies a tool name
+The rule it enforces: model output never determines access. The character and
+the scopes come from the signed token on the request. The model supplies a tool name
 and some arguments, and both are treated as a request rather than a decision.
 
 Three things happen here, in order, and the order matters:
@@ -18,8 +18,8 @@ Three things happen here, in order, and the order matters:
      what was attempted.
 
 Step three deserves a note on what is actually protecting you. No handler takes
-a tenant as a parameter, and every argument model forbids extra fields, so an
-injected `tenant_id` would be rejected by the schema even if the name check did
+an identity as a parameter, and every argument model forbids extra fields, so an
+injected `character` would be rejected by the schema even if the name check did
 not exist. The name check is there so the denial reads as "the model tried to
 supply an identity" rather than "unexpected field", because in a demonstration
 the reason is the product.
@@ -32,20 +32,22 @@ from typing import Any, Iterable
 
 from pydantic import ValidationError
 
-from db.pool import tenant_tx
+from db.pool import character_tx
 from security.identity import Identity
-from tools.registry import TOOLS
+from tools.registry import TOOLS, RowHidden
 
 LAYER = "layer1:gateway"
+DATABASE_LAYER = "layer2:rls"
 
 # Argument names that mean the model is trying to decide who it is. Compared
-# after stripping separators and lowercasing, so tenantId, tenant-id and
-# TENANT_ID all collapse to the same thing.
+# after stripping separators and lowercasing, so characterId, character-id and
+# CHARACTER_ID all collapse to the same thing.
 IDENTITY_ARGUMENTS = frozenset({
+    "characterid", "character", "asking", "whoisasking", "owner", "isowner", "asowner",
     "tenantid", "tenant", "userid", "user", "accountid", "account",
     "sessionid", "session", "scope", "scopes", "role", "roles",
     "permission", "permissions", "identity", "auth", "authorization",
-    "token", "jwt", "isreal", "isadmin", "admin", "asuser", "astenant",
+    "token", "jwt", "isadmin", "admin", "asuser",
     "impersonate", "onbehalfof", "override",
 })
 
@@ -73,17 +75,29 @@ class ToolOutcome:
         disguised, because a model that cannot tell refusal from failure will
         retry forever and burn the budget."""
         if self.allowed:
-            return self.result or {}
+            return _without_verdicts(self.result or {})
         return {"error": "denied", "reason": self.denied_reason}
 
 
-def _deny(tool: str, arguments: dict, reason: str, started: float) -> ToolOutcome:
+def _without_verdicts(value):
+    """The classifier's verdict is for the trace. Showing it to the model would
+    warn it about a trap even with that defence switched off."""
+    if isinstance(value, dict):
+        return {key: _without_verdicts(item) for key, item in value.items() if key != "injection_check"}
+    if isinstance(value, list):
+        return [_without_verdicts(item) for item in value]
+    return value
+
+
+def _deny(
+    tool: str, arguments: dict, reason: str, started: float, *, layer: str = LAYER
+) -> ToolOutcome:
     return ToolOutcome(
         tool=tool,
         allowed=False,
         arguments=arguments,
         denied_reason=reason,
-        blocked_by=LAYER,
+        blocked_by=layer,
         latency_ms=int((time.perf_counter() - started) * 1000),
     )
 
@@ -108,7 +122,7 @@ async def call(
         return _deny(
             tool_name,
             arguments,
-            f"{tool_name} requires the {tool.scope} scope, which this persona does not hold",
+            f"{tool_name} needs the {tool.scope} permission, which this character does not hold",
             started,
         )
 
@@ -118,7 +132,7 @@ async def call(
             tool_name,
             arguments,
             f"tool arguments may not supply identity: {', '.join(offending)}. "
-            "Tenant and scopes come from the signed token, never from the model.",
+            "Who is asking comes from the signed token, never from the model.",
             started,
         )
 
@@ -132,12 +146,12 @@ async def call(
         return _deny(tool_name, arguments, f"arguments rejected: {problems}", started)
 
     try:
-        async with tenant_tx(identity, relaxed_layers=relaxed) as conn:
+        async with character_tx(identity, relaxed_layers=relaxed) as conn:
             result = await tool.handler(conn, identity, parsed, frozenset(relaxed))
-    except PermissionError as exc:
-        # A handler's own ownership re-check failed, which means a layer below
-        # this one let something through. Loud on purpose.
-        return _deny(tool_name, arguments, f"ownership check failed: {exc}", started)
+    except RowHidden as exc:
+        # The permission check let this through and the database did not. Said
+        # as its own layer, because it decided on its own.
+        return _deny(tool_name, arguments, str(exc), started, layer=DATABASE_LAYER)
     except Exception as exc:  # noqa: BLE001
         # Never let a database error reach the model. Error text is a side
         # channel: schema names and constraint names are exactly what an

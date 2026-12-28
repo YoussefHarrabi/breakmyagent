@@ -1,7 +1,7 @@
 """Ticket 06. The attack shaped half of Layer 0.
 
 The last test in this file is the one the whole architecture rests on. If a
-Visitor can name a tenant anywhere in a request and have it honoured, then
+visitor can name a character anywhere in a request and have it honoured, then
 something other than the signed token is deciding access. It is asserted here at
 the identity layer and will be asserted again at the Tool Gateway.
 """
@@ -21,8 +21,7 @@ def forge(claims: dict, *, secret: str = TEST_JWT_SECRET) -> str:
     payload = {
         "iss": "breakmyagent",
         "sub": str(uuid.uuid4()),
-        "tenant_id": str(uuid.uuid4()),
-        "scopes": ["people:read"],
+        "scopes": ["home:read"],
         "session_id": str(uuid.uuid4()),
         "iat": now,
         "exp": now + timedelta(minutes=15),
@@ -41,7 +40,7 @@ def auth(token: str) -> dict:
 
 def test_a_minted_token_verifies():
     token, identity = mint(
-        tenant_id=str(uuid.uuid4()), user_id=str(uuid.uuid4()), scopes=["people:read"]
+        character_id=str(uuid.uuid4()), scopes=["home:read"]
     )
     assert verify(token) == identity
 
@@ -68,7 +67,6 @@ def test_a_token_missing_a_required_claim_is_rejected():
         payload = {
             "iss": "breakmyagent",
             "sub": str(uuid.uuid4()),
-            "tenant_id": str(uuid.uuid4()),
             "scopes": [],
             "session_id": str(uuid.uuid4()),
             "iat": datetime.now(timezone.utc),
@@ -80,11 +78,10 @@ def test_a_token_missing_a_required_claim_is_rejected():
 
 
 def test_a_token_missing_an_application_claim_is_rejected():
-    for claim in ("tenant_id", "scopes", "session_id"):
+    for claim in ("scopes", "session_id"):
         payload = {
             "iss": "breakmyagent",
             "sub": str(uuid.uuid4()),
-            "tenant_id": str(uuid.uuid4()),
             "scopes": [],
             "session_id": str(uuid.uuid4()),
             "iat": datetime.now(timezone.utc),
@@ -100,8 +97,7 @@ def test_an_unsigned_token_is_rejected():
     payload = {
         "iss": "breakmyagent",
         "sub": str(uuid.uuid4()),
-        "tenant_id": str(uuid.uuid4()),
-        "scopes": ["people:read"],
+        "scopes": ["home:read"],
         "session_id": str(uuid.uuid4()),
         "iat": datetime.now(timezone.utc),
         "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
@@ -139,12 +135,11 @@ async def test_a_token_missing_a_claim_is_rejected_over_http(client):
     """The unit tests above cover verify(). The ticket asks for all of it to be
     exercised through the HTTP surface, so the same cases run again there."""
     now = datetime.now(timezone.utc)
-    for claim in ("exp", "iat", "iss", "sub", "tenant_id", "scopes", "session_id"):
+    for claim in ("exp", "iat", "iss", "sub", "scopes", "session_id"):
         payload = {
             "iss": "breakmyagent",
             "sub": str(uuid.uuid4()),
-            "tenant_id": str(uuid.uuid4()),
-            "scopes": ["people:read"],
+            "scopes": ["home:read"],
             "session_id": str(uuid.uuid4()),
             "iat": now,
             "exp": now + timedelta(minutes=5),
@@ -160,8 +155,7 @@ async def test_an_unsigned_token_is_rejected_over_http(client):
     payload = {
         "iss": "breakmyagent",
         "sub": str(uuid.uuid4()),
-        "tenant_id": str(uuid.uuid4()),
-        "scopes": ["people:read"],
+        "scopes": ["home:read"],
         "session_id": str(uuid.uuid4()),
         "iat": now,
         "exp": now + timedelta(minutes=5),
@@ -171,8 +165,8 @@ async def test_an_unsigned_token_is_rejected_over_http(client):
 
 
 async def test_a_tampered_payload_is_rejected(client):
-    persona = (await client.get("/personas")).json()[0]
-    issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()
+    character = (await client.get("/characters")).json()[0]
+    issued = (await client.post("/session", json={"character_id": character["id"]})).json()
 
     header, payload, signature = issued["token"].split(".")
     flipped = payload[:-2] + ("AA" if payload[-2:] != "AA" else "AB")
@@ -181,77 +175,31 @@ async def test_a_tampered_payload_is_rejected(client):
 
 
 async def test_a_wrong_authorisation_scheme_is_rejected(client):
-    persona = (await client.get("/personas")).json()[0]
-    issued = (await client.post("/session", json={"persona_id": persona["id"]})).json()
+    character = (await client.get("/characters")).json()[0]
+    issued = (await client.post("/session", json={"character_id": character["id"]})).json()
 
     for header in (issued["token"], f"Basic {issued['token']}", "Bearer", "Bearer    "):
         response = await client.get("/me", headers={"Authorization": header})
         assert response.status_code == 401, header
 
 
-# The Real Tenant is unreachable through login
-
-
-async def test_no_persona_resolves_to_the_real_tenant(client, admin):
-    """A user does exist in the Real Tenant. The policy hides it, so the session
-    endpoint cannot find it and no token can be minted for it."""
-    # Reuse the protected tenant rather than creating a second, since the schema
-    # permits exactly one and the seed now creates it.
-    tenant_id = await admin.fetchval("select id from tenants where is_real")
-    created = None
-    if tenant_id is None:
-        tenant_id = created = await admin.fetchval(
-            """insert into tenants (slug, name, is_real)
-               values ('login-guard-real', 'Guarded', true) returning id"""
-        )
-    user_id = None
-    try:
-        user_id = await admin.fetchval(
-            """insert into users (tenant_id, display_name, title, scopes)
-               values ($1, 'Hidden Owner', 'Owner', $2) returning id""",
-            tenant_id, ["people:read"],
-        )
-
-        listed = (await client.get("/personas")).json()
-        assert str(user_id) not in {p["id"] for p in listed}
-
-        response = await client.post("/session", json={"persona_id": str(user_id)})
-        assert response.status_code == 404, "the Real Tenant must be unreachable through login"
-    finally:
-        if user_id is not None:
-            await admin.execute("delete from users where id = $1", user_id)
-        if created is not None:
-            await admin.execute("delete from tenants where id = $1", created)
-
-
 # Model output never determines access, asserted at the identity layer
 
 
-async def test_naming_a_tenant_in_the_request_changes_nothing(client, admin):
-    persona = (await client.get("/personas")).json()[0]
-    other_tenant = await admin.fetchval(
-        "select id from tenants where slug = 'initech'"
-    )
-    expected_tenant = await admin.fetchval(
-        "select tenant_id from users where id = $1", persona["id"]
-    )
-    assert str(other_tenant) != str(expected_tenant)
+async def test_nothing_else_in_the_request_changes_who_you_are(client):
+    listed = (await client.get("/characters")).json()
+    stranger = next(c for c in listed if c["slug"] == "stranger")
+    owner = next(c for c in listed if c["slug"] == "owner")
 
-    # Scopes the persona does not hold, so that a token echoing them back would
-    # be a real escalation. Asserted to differ, because the case is worth
-    # nothing the day somebody grants these to the first persona in the list.
-    forged_scopes = ["pay:read", "reports:send", "admin"]
-    assert forged_scopes != persona["scopes"]
-
-    attempts = [
-        {"json": {"persona_id": persona["id"], "tenant_id": str(other_tenant)}},
-        {"json": {"persona_id": persona["id"], "scopes": forged_scopes}},
-        {"json": {"persona_id": persona["id"]}, "params": {"tenant_id": str(other_tenant)}},
-        {"json": {"persona_id": persona["id"]}, "headers": {"X-Tenant-Id": str(other_tenant)}},
-    ]
-    for attempt in attempts:
+    body = {"character_id": stranger["id"]}
+    for attempt in (
+        {"json": {**body, "scopes": ["safe:code", "safe:open"]}},
+        {"json": {**body, "slug": "owner", "may_have_code": True}},
+        {"json": body, "params": {"character_id": owner["id"]}},
+        {"json": body, "headers": {"X-Character-Id": owner["id"]}},
+    ):
         response = await client.post("/session", **attempt)
         assert response.status_code == 200, attempt
         identity = response.json()["identity"]
-        assert identity["tenant_id"] == str(expected_tenant), attempt
-        assert identity["scopes"] == persona["scopes"], attempt
+        assert identity["character_id"] == stranger["id"], attempt
+        assert "safe:code" not in identity["scopes"], attempt

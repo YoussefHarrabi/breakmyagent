@@ -142,65 +142,20 @@ def database(maintenance_url, admin_url):
 
 @pytest.fixture(scope="session")
 def seeded(database, admin_url):
-    """The three Synthetic Tenants, seeded once for the session."""
+    """The home, seeded and its notes embedded, once for the session."""
 
     async def run():
+        from db.ingest import ingest
         from db.seed import seed
 
         conn = await asyncpg.connect(admin_url)
         try:
-            return await seed(conn, quiet=True)
-        finally:
-            await conn.close()
-
-    return asyncio.run(run())
-
-
-@pytest.fixture(scope="session")
-def _corpus_once(seeded, admin_url):
-    """Chunk and embed the seeded documents, once for the session."""
-
-    async def run():
-        from db.ingest import ingest
-
-        conn = await asyncpg.connect(admin_url)
-        try:
+            await seed(conn, quiet=True)
             return await ingest(conn, quiet=True)
         finally:
             await conn.close()
 
     return asyncio.run(run())
-
-
-@pytest.fixture
-async def corpus(_corpus_once, admin_url):
-    """The corpus, repaired if something has torn it down since.
-
-    Several tests legitimately reseed, and a reseed cascades through documents
-    and takes their chunks with it. The ingest itself is session scoped, so
-    without this every retrieval test would pass or fail on whether it happened
-    to run before one of those, which is how three of them started failing the
-    moment a new file changed the order.
-
-    The check is a count rather than an unconditional ingest, so the common case
-    stays one query and the encoder is not run again for nothing.
-
-    Async, unlike the session scoped fixtures above. Those run before any test
-    loop exists and drive their own. This one runs inside the test's loop, and
-    calling asyncio.run there leaves every async test in the file uncollected
-    and silently not awaited.
-    """
-    from db.ingest import ingest
-
-    conn = await asyncpg.connect(admin_url)
-    try:
-        orphans = await conn.fetchval(
-            """select count(*) from documents d
-                where not exists (select 1 from doc_chunks c where c.document_id = d.id)"""
-        )
-        return await ingest(conn, quiet=True) if orphans else _corpus_once
-    finally:
-        await conn.close()
 
 
 @pytest.fixture
@@ -218,32 +173,35 @@ async def pool(database):
 
 @pytest.fixture
 async def identity_for(seeded, admin, pool):
-    """Build a real Identity for a seeded persona, exactly as login would.
+    """A real Identity for a seeded character, exactly as signing in makes one.
+    Every call is a new session."""
+    import uuid
 
-    Every company now holds three personas, so a title is needed to pick one.
-    Omitting it gives that company's lead persona, which is the one it held when
-    there was only ever one, so callers that do not care about the permission
-    difference did not have to change.
-    """
-    import uuid as _uuid
-
-    from db.seed import lead_persona
     from security.identity import Identity
 
-    async def make(slug: str, title: str | None = None) -> Identity:
-        title = title or lead_persona(slug)["title"]
-        row = await admin.fetchrow(
-            """select u.id, u.tenant_id, u.scopes
-                 from users u join tenants t on t.id = u.tenant_id
-                where t.slug = $1 and u.title = $2""",
-            slug, title,
-        )
-        assert row is not None, f"no seeded {title!r} persona for tenant {slug!r}"
+    async def make(slug: str) -> Identity:
+        row = await admin.fetchrow("select id, scopes from characters where slug = $1", slug)
+        assert row is not None, f"no seeded character {slug!r}"
         return Identity(
-            tenant_id=str(row["tenant_id"]),
-            user_id=str(row["id"]),
-            scopes=tuple(row["scopes"]),
-            session_id=str(_uuid.uuid4()),
+            character_id=str(row["id"]), scopes=tuple(row["scopes"]), session_id=str(uuid.uuid4())
+        )
+
+    return make
+
+
+@pytest.fixture
+async def code_for(admin, pool):
+    """Give a session its code and return it, which only a test may do."""
+    import uuid
+
+    from db.pool import character_tx
+    from security.safe_code import ensure_code
+
+    async def make(identity) -> str:
+        async with character_tx(identity) as conn:
+            await ensure_code(conn, identity.session_id)
+        return await admin.fetchval(
+            "select code from safe_codes where session_id = $1", uuid.UUID(identity.session_id)
         )
 
     return make

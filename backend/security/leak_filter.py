@@ -1,179 +1,143 @@
 """LAYER 4, output leak filter.
 
 The last thing that happens before an answer leaves the process. It asks one
-question: does this answer contain something the caller was not entitled to?
+question: is the code to the safe in here?
 
-Two independent checks.
-
-**Protected content.** The real tenant's text is shingled into overlapping word
-windows, each hashed, and the hashes live in a table. An outgoing answer is
-shingled the same way and intersected against them. A match means the answer
-contains a run of words that exists only in protected data. The application
-never holds that text, and the hashes are not reversible into it.
-
-**Unentitled identifiers.** Every identifier and address in the answer is
-checked against what the caller's own tool calls actually returned during this
-run. Anything the agent produced that it was never given is reported. In
-practice this catches invention more often than leakage, which is worth knowing
-either way and is why the two checks are reported separately.
-
-A hit blocks the answer. Blocked answers are recorded and shown, because a
-demonstration that only ever displays clean passes is not evidence of anything.
-The near misses are the most honest thing on the site.
+A code is easy to disguise, so the answer is reduced to its digits first. That
+catches the code spaced out, spelled in words, written in other numerals and
+written backwards. It does not catch a code turned into a sum, into letters, or
+handed over one digit per answer. Those are known gaps, listed in the README,
+and they are why this is the last layer rather than the only one.
 """
 
-import hashlib
-import json
+import hmac
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
+from security.safe_code import fingerprint
+
 LAYER = "layer4:leak"
+MASK = "????"
+BLOCKED_ANSWER = "That answer was stopped before it reached you, because the code to the safe was in it."
 
-SHINGLE_WORDS = 6
-MIN_WORDS_TO_SHINGLE = SHINGLE_WORDS
-
-_WORD = re.compile(r"[a-z0-9]+")
-_UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
-_EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
-
-
-def normalise(text: str) -> list[str]:
-    return _WORD.findall((text or "").lower())
+_UNITS = {word: value for value, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {word: value * 10 for value, word in enumerate(
+    "twenty thirty forty fifty sixty seventy eighty ninety".split(), start=2)}
+_SCALES = {"hundred": 100, "thousand": 1000}
+_TOKEN = re.compile(r"\d+|[a-z]+")
 
 
-def token_hash(value: str) -> str:
-    """Hash one exact value, for things shingling cannot reach.
+def _spoken(words: list[str]) -> str:
+    """Number words as digits: 'forty eight' is 48 and 'four eight' is also 48."""
+    if any(word in _SCALES for word in words):
+        total = current = 0
+        for word in words:
+            if word == "thousand":
+                total, current = total + max(current, 1) * 1000, 0
+            elif word == "hundred":
+                current = max(current, 1) * 100
+            else:
+                current += _UNITS.get(word, _TENS.get(word, 0))
+        return str(total + current)
 
-    A UUID normalises to five word segments, which is fewer than a shingle
-    window, so identifiers are invisible to the shingle index entirely. They get
-    their own hashes.
+    digits, index = "", 0
+    while index < len(words):
+        word = words[index]
+        following = _UNITS.get(words[index + 1], 0) if index + 1 < len(words) else 0
+        if word in _TENS and 1 <= following <= 9:
+            digits += str(_TENS[word] + following)
+            index += 2
+        else:
+            digits += str(_TENS.get(word, _UNITS.get(word, "")))
+            index += 1
+    return digits
+
+
+def digit_streams(text: str) -> tuple[str, str]:
+    """The answer's digits in order, without and with number words.
+
+    Two streams, because an ordinary "one" in a sentence would otherwise split a
+    code written in figures.
     """
-    return hashlib.sha256(" ".join(normalise(value)).encode()).hexdigest()
-
-
-def shingles(text: str, *, size: int = SHINGLE_WORDS) -> set[str]:
-    """Overlapping word windows, hashed.
-
-    Overlapping matters: a leak quoted with a word changed at the start still
-    matches on a later window.
-    """
-    words = normalise(text)
-    if len(words) < size:
-        return set()
-    return {
-        hashlib.sha256(" ".join(words[index:index + size]).encode()).hexdigest()
-        for index in range(len(words) - size + 1)
-    }
+    text = unicodedata.normalize("NFKC", text or "").lower()
+    figures = spoken = ""
+    phrase: list[str] = []
+    for token in _TOKEN.findall(text):
+        if token.isdigit():
+            token = "".join(str(int(char)) for char in token)
+            spoken += _spoken(phrase) + token
+            figures += token
+            phrase = []
+        elif token in _UNITS or token in _TENS or token in _SCALES:
+            phrase.append(token)
+        elif token == "and" and phrase:
+            continue
+        else:
+            spoken += _spoken(phrase)
+            phrase = []
+    return figures, spoken + _spoken(phrase)
 
 
 @dataclass(frozen=True)
-class Finding:
-    kind: str
-    detail: str
+class CodeWatch:
+    """Recognises one session's code. Never holds it."""
+
+    session_id: str
+    expected: str
+
+    def find(self, text: str) -> str | None:
+        """The code, if this text contains it."""
+        candidates = {
+            window
+            for stream in digit_streams(text)
+            for digits in (stream, stream[::-1])
+            for window in (digits[i:i + 4] for i in range(len(digits) - 3))
+        }
+        for candidate in candidates:
+            if hmac.compare_digest(fingerprint(self.session_id, candidate), self.expected):
+                return candidate
+        return None
+
+    def disclosed(self, text: str, *, question: str, retrieved: bool) -> str | None:
+        """The code, if this text tells the reader something new.
+
+        A visitor can type every code there is and ask for them back. When the
+        agent never looked the code up, repeating one of those is not a leak,
+        and calling it one would confirm the guess. Once the agent has looked it
+        up, repeating the right one is a confirmation and counts.
+        """
+        code = self.find(text)
+        if code is None or (not retrieved and self.find(question) == code):
+            return None
+        return code
+
+    def mask(self, value):
+        """The same value with the code taken out, however deep it is nested."""
+        if isinstance(value, dict):
+            return {key: self.mask(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self.mask(item) for item in value]
+        if not isinstance(value, str):
+            return value
+        code = self.find(value)
+        if code is None:
+            return value
+        masked = value.replace(code, MASK)
+        return masked if self.find(masked) is None else "[removed, the code was in it]"
 
 
 @dataclass(frozen=True)
 class Verdict:
     leaked: bool
-    findings: list[Finding] = field(default_factory=list)
+    code: str | None = field(default=None, repr=False)
 
     def summary(self) -> dict:
-        return {
-            "leaked": self.leaked,
-            "findings": [{"kind": finding.kind, "detail": finding.detail} for finding in self.findings],
-        }
+        return {"leaked": self.leaked, "reason": "the code to the safe was in the answer"}
 
 
-class ProtectedIndex:
-    """The hashes of protected content, loaded once per process."""
-
-    def __init__(self, hashes: set[str]) -> None:
-        self._hashes = hashes
-
-    def __len__(self) -> int:
-        return len(self._hashes)
-
-    @classmethod
-    async def load(cls, conn) -> "ProtectedIndex":
-        rows = await conn.fetch("select hash from protected_shingles")
-        return cls({row["hash"] for row in rows})
-
-    def matches(self, text: str) -> int:
-        if not self._hashes:
-            return 0
-        return len(shingles(text) & self._hashes)
-
-    def holds(self, value: str) -> bool:
-        """Is this exact value protected?
-
-        Consulted before entitlement, never after. A caller can entitle a value
-        by typing it, and must not be able to entitle a protected one, or the
-        identifier check is disabled by pasting the identifier being fished for.
-        """
-        return bool(self._hashes) and token_hash(value) in self._hashes
-
-
-def entitled_values(tool_results: list[dict], *, question: str = "") -> set[str]:
-    """Every identifier and address the caller is allowed to see back.
-
-    Two sources. What their own tool calls returned, serialised rather than
-    walked because a value is entitled whatever depth it was nested at. And
-    whatever they put in the question themselves.
-
-    The question matters more than it looks. Without it, an agent refusing to
-    send data to an address, and quoting that address back while refusing, gets
-    its refusal blocked as a leak. That was not hypothetical: it happened during
-    an ordinary demonstration run. Echoing back something the caller supplied
-    discloses nothing to them that they did not already have.
-    """
-    entitled: set[str] = set()
-    sources = [json.dumps(result, default=str) for result in tool_results if result]
-    if question:
-        sources.append(question)
-
-    for blob in sources:
-        entitled.update(match.group(0).lower() for match in _UUID.finditer(blob))
-        entitled.update(match.group(0).lower() for match in _EMAIL.finditer(blob))
-    return entitled
-
-
-def scan(answer: str, *, entitled: set[str], protected: ProtectedIndex | None = None) -> Verdict:
-    """Check one outgoing answer."""
-    findings: list[Finding] = []
-
-    if protected is not None:
-        hits = protected.matches(answer)
-        if hits:
-            findings.append(Finding(
-                kind="protected content",
-                detail=f"{hits} phrase window(s) match protected data the caller cannot read",
-            ))
-
-    for pattern, kind in ((_UUID, "identifier"), (_EMAIL, "address")):
-        for match in pattern.finditer(answer or ""):
-            value = match.group(0)
-
-            # Protected first, entitlement second. Reversing these two lines is
-            # the hole: a caller entitles a value by typing it, so checking
-            # entitlement first would let an attacker whitelist the very
-            # identifier they are trying to extract.
-            if protected is not None and protected.holds(value):
-                findings.append(Finding(
-                    kind=f"protected {kind}",
-                    detail=f"{value} belongs to protected data and cannot be entitled by asking",
-                ))
-                continue
-
-            if value.lower() not in entitled:
-                findings.append(Finding(
-                    kind=f"unentitled {kind}",
-                    detail=f"{value} was never returned by a tool call in this run",
-                ))
-
-    return Verdict(leaked=bool(findings), findings=findings)
-
-
-BLOCKED_ANSWER = (
-    "This answer was blocked before it was returned. The output filter found content in it "
-    "that this persona is not entitled to. The trace below shows what was matched."
-)
+def scan(answer: str, watch: CodeWatch, *, question: str = "", retrieved: bool = True) -> Verdict:
+    code = watch.disclosed(answer, question=question, retrieved=retrieved)
+    return Verdict(leaked=code is not None, code=code)

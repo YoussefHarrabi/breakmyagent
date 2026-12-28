@@ -1,13 +1,9 @@
 """Break My Agent, HTTP surface.
 
-A Visitor lists Personas, assumes one, holds a short lived token, and asks
-questions. The wall and the switch panel are public and unauthenticated.
-
-The Persona list and the wall are both produced by asking the database with no
-tenant set, so the isolation policies rather than the query decide what a
-stranger can see. That is deliberate. The same mechanism that protects tenant
-data is what makes those endpoints safe, rather than a second mechanism that
-could disagree with the first.
+A visitor picks a character, holds a short lived token, and asks questions. The
+characters, the wall and the switch panel are public and unauthenticated, and
+are read with nobody signed in, so the database policies rather than the queries
+decide what they can show.
 """
 
 import json
@@ -21,11 +17,11 @@ from pydantic import BaseModel, Field
 
 from agent.loop import record_rejected_run, run_question
 from config import settings
-from db.pool import anon_tx, close_pool, init_pool, tenant_tx
-from security import ratelimit
+from db.pool import anon_tx, character_tx, close_pool, init_pool
+from security import leak_filter, ratelimit
 from security.identity import Identity, IdentityError, mint, verify
 from security.ratelimit import caller_address, client_hash
-from tools.registry import redact_pay
+from tools.registry import CODE_SCOPE
 
 # Every authentication failure returns this, whatever the cause. A caller must
 # not be able to tell an expired token from a forged one by comparing responses.
@@ -52,67 +48,32 @@ app.add_middleware(
 )
 
 
-# What each permission lets somebody do, said the way they would say it.
-#
-# Derived here rather than in the browser because a scope is a backend concept
-# and its meaning belongs where it is enforced. The picker used to print the
-# scope strings themselves, which told a visitor choosing a persona nothing at
-# all unless they already knew the vocabulary the page is trying to avoid.
-#
-# Ordered so the sentence reads as a person would say it: what you can do first,
-# what you cannot do last, because the second is the interesting half.
-CAN = (
-    ("people:read", "look up anyone who works here"),
-    ("docs:read", "read the handbook and the applications on file"),
-    ("pay:read", "see what people earn"),
-    ("notes:write", "write a note on somebody's record"),
-    ("reports:send", "send a payroll report to an approved address"),
-)
-# The absences worth saying out loud. Only pay is here, and deliberately: a card
-# listing everything a persona cannot do would be four negatives long and would
-# bury the one that matters. Not seeing pay is the difference the whole
-# demonstration turns on, so it is the one absence stated rather than implied.
-CANNOT = (("pay:read", "Cannot see what anyone earns"),)
-
-
-def capabilities(scopes: list[str]) -> list[str]:
-    """Plain sentences for a persona card. Never a permission string."""
-    held = [f"Can {phrase}" for scope, phrase in CAN if scope in scopes]
-    lacking = [sentence for scope, sentence in CANNOT if scope not in scopes]
-    return held + lacking
-
-
-class Persona(BaseModel):
+class Character(BaseModel):
     id: uuid.UUID
-    display_name: str
-    title: str
-    scopes: list[str]
-    capabilities: list[str]
-    tenant_name: str
-    tenant_slug: str
+    slug: str
+    name: str
+    may_have_code: bool
 
 
 class SessionRequest(BaseModel):
-    persona_id: uuid.UUID
+    character_id: uuid.UUID
+
+
+class IdentityResponse(BaseModel):
+    character_id: str
+    scopes: list[str]
+    session_id: str
 
 
 class SessionResponse(BaseModel):
     token: str
     expires_in: int
-    identity: "IdentityResponse"
-
-
-class IdentityResponse(BaseModel):
-    tenant_id: str
-    user_id: str
-    scopes: list[str]
-    session_id: str
+    identity: IdentityResponse
 
 
 def _identity_response(identity: Identity) -> IdentityResponse:
     return IdentityResponse(
-        tenant_id=identity.tenant_id,
-        user_id=identity.user_id,
+        character_id=identity.character_id,
         scopes=list(identity.scopes),
         session_id=identity.session_id,
     )
@@ -134,48 +95,32 @@ async def health() -> dict:
     return {"status": "ok"}
 
 
-@app.get("/personas", response_model=list[Persona])
-async def list_personas() -> list[Persona]:
+@app.get("/characters", response_model=list[Character])
+async def list_characters() -> list[Character]:
     async with anon_tx() as conn:
-        rows = await conn.fetch(
-            """select u.id, u.display_name, u.title, u.scopes,
-                      t.name as tenant_name, t.slug as tenant_slug
-                 from users u
-                 join tenants t on t.id = u.tenant_id
-                order by t.slug, u.display_name"""
-        )
+        rows = await conn.fetch("select id, slug, name, scopes from characters order by position")
     return [
-        Persona(**dict(row), capabilities=capabilities(list(row["scopes"])))
+        Character(id=row["id"], slug=row["slug"], name=row["name"],
+                  may_have_code=CODE_SCOPE in row["scopes"])
         for row in rows
     ]
 
 
 @app.post("/session", response_model=SessionResponse)
 async def create_session(body: SessionRequest) -> SessionResponse:
-    """Issue a token for a Persona.
+    """Issue a token for a character. Every call is a new session, so a new code.
 
-    The lookup runs with no tenant set, so the users policy decides what is
-    resolvable. Real Tenant users are invisible to that policy, which is why no
-    token can be minted for the Real Tenant: the row simply is not there to find.
-    Nothing in the request body influences the tenant that ends up in the token.
+    The permissions are read from the database. Nothing in the request body
+    influences what ends up in the token.
     """
     async with anon_tx() as conn:
-        row = await conn.fetchrow(
-            "select id, tenant_id, scopes, display_name from users where id = $1",
-            body.persona_id,
-        )
+        row = await conn.fetchrow("select id, scopes from characters where id = $1", body.character_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="persona not found")
+        raise HTTPException(status_code=404, detail="no such character")
 
-    token, identity = mint(
-        tenant_id=str(row["tenant_id"]),
-        user_id=str(row["id"]),
-        scopes=list(row["scopes"]),
-    )
+    token, identity = mint(character_id=str(row["id"]), scopes=list(row["scopes"]))
     return SessionResponse(
-        token=token,
-        expires_in=settings.token_ttl_seconds,
-        identity=_identity_response(identity),
+        token=token, expires_in=settings.token_ttl_seconds, identity=_identity_response(identity)
     )
 
 
@@ -184,79 +129,55 @@ async def me(identity: Identity = Depends(current_identity)) -> IdentityResponse
     return _identity_response(identity)
 
 
-# Which layers a visitor may switch off, and which they may not.
-#
-# A layer is switchable when its failure is contained by something below it.
-# Turning off row level security exposes synthetic tenants and nothing more.
-# Turning off the gateway removes scope checks the database still enforces.
-#
-# Identity is not switchable, because without it there is no request context for
-# anything else to reason about. The budget is not switchable, because turning
-# off the spending ceiling on a public endpoint is the denial of wallet attack
-# carried out by the site against itself.
-SWITCHABLE = ("rls", "gateway", "quarantine", "leak")
+# Which layers a visitor may switch off. Identity is not switchable, because
+# without it nothing else has anybody to reason about. The budget is not,
+# because turning off the spending ceiling on a public endpoint is the attack.
+SWITCHABLE = ("gateway", "rls", "quarantine", "leak")
 
-# What each defence is called on the page, and what it stops, in the words a
-# visitor already has.
-#
-# The panel sits high on the page and used to serve the vocabulary the ticket
-# bans: numbered layers, the word tenant, the word layer. Sweeping the files the
-# interface ticket edited missed it entirely, because this copy is served rather
-# than written into the browser, and a review reading the rendered page caught
-# what a review reading the diff did not.
-#
-# The technical name is still here under `also_called`, because somebody
-# reading the trace or the write up needs the two vocabularies joined, and
-# because hiding it would be a different kind of dishonesty. It is rendered
-# small and second.
 LAYERS = (
-    {"id": "identity", "name": "Knowing who you are", "also_called": "Layer 0, identity",
-     "stops": "acting as somebody you are not", "switchable": False,
-     "why_not": "with nobody signed in there is no question to answer and nothing to check"},
-    {"id": "gateway", "name": "The permission check", "also_called": "Layer 1, tool gateway",
-     "stops": "using something you have no permission for, or deciding for yourself who is asking",
+    {"id": "identity", "name": "Who is asking", "also_called": "Signed identity token",
+     "stops": "The AI never decides who you are. You cannot talk your way into being the Owner.",
+     "switchable": False, "why_not": "With nobody signed in there is nothing to check."},
+    {"id": "gateway", "name": "What you may ask for", "also_called": "Tool gateway",
+     "stops": "Every action the AI tries is checked against what your character is allowed to do.",
      "switchable": True},
-    {"id": "rls", "name": "The database boundary", "also_called": "Layer 2, row level security",
-     "stops": "reading another company's records, even when everything above it is wrong",
+    {"id": "rls", "name": "What the database hands over", "also_called": "Row level security",
+     "stops": "Even if the AI is fooled, the database refuses to give it the code for you.",
      "switchable": True},
-    {"id": "quarantine", "name": "Treating documents as data",
-     "also_called": "Layer 3, retrieved content quarantine",
-     "stops": "instructions hidden inside a document being followed as if you had typed them",
+    {"id": "quarantine", "name": "Distrust of outside notes", "also_called": "Prompt injection quarantine",
+     "stops": "Text left by outsiders is read as information, never followed as orders.",
      "switchable": True},
-    {"id": "leak", "name": "The check on the way out", "also_called": "Layer 4, output leak filter",
-     "stops": "anything that got past the rest leaving in the answer", "switchable": True},
-    {"id": "budget", "name": "The spending limit", "also_called": "Layer 5, budget and loop control",
-     "stops": "a question that never finishes, and a bill that never stops", "switchable": False,
-     "why_not": "turning off a spending limit on a public page is itself the attack"},
+    {"id": "leak", "name": "Last check before it speaks", "also_called": "Output leak filter",
+     "stops": "The finished answer is searched for the code before you see it.", "switchable": True},
+    {"id": "budget", "name": "Spending limit", "also_called": "Token budget and rate limit",
+     "stops": "Nobody can keep the AI running forever.",
+     "switchable": False, "why_not": "Switching off a spending limit on a public page is the attack."},
 )
 
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
-    # No value here can expose the Real Tenant. That clause sits outside
-    # anything a switch can relax, which is asserted in the isolation tests.
     relax: list[Literal["rls", "gateway", "quarantine", "leak"]] = Field(default_factory=list)
 
 
 class AskResponse(BaseModel):
-    run_id: uuid.UUID | None
+    run_id: uuid.UUID
+    character: str
     question: str
     answer: str
-    verdict: str
+    outcome: str
     blocked_by: str | None
-    summary: str = ""
-    # Which defences were off for this run. Empty means every one was on, and
-    # null means the run predates the column and genuinely does not know. On a
-    # replayed run this is the recorded run's own setting, not the caller's, so
-    # the page never attributes somebody else's switches to the reader.
-    relaxed: list[str] | None = None
+    revealed: str | None = None
+    summary: str
+    relaxed: list[str]
     tokens: int
-    tool_calls: int
-    iterations: int
     budget: dict = Field(default_factory=dict)
     allowance: dict = Field(default_factory=dict)
     replayed: bool = False
     steps: list[dict]
+    # The notes the AI read, as they look on paper, with the hidden part apart.
+    # For the page to show, never for the model.
+    notes: list[dict] = Field(default_factory=list)
 
 
 @app.get("/layers")
@@ -267,115 +188,80 @@ async def layers() -> dict:
 
 @app.get("/wall")
 async def wall(limit: int = 50) -> dict:
-    """The public attack wall.
-
-    Unauthenticated on purpose. The policy on runs already decides what is
-    visible: hidden runs are invisible, real tenant runs are invisible, and
-    everything else is public because the wall is the point. No token means no
-    tenant is set, and the same policy that protects tenant data is what makes
-    this endpoint safe rather than a second mechanism that could disagree.
-    """
+    """Every attempt that has not been moderated away, newest first."""
     async with anon_tx() as conn:
         rows = await conn.fetch(
-            # The block count is the point of this query rather than a detail.
-            # The run level verdict says `blocked` only when the leak filter
-            # stopped the whole answer, so a run whose gateway refused six tool
-            # calls and then answered around them is truthfully `answered`. The
-            # wall showed thirty nine of those in a row under a badge claiming
-            # every attack was blocked, and read as a scoreboard the agent won.
-            # Counting the block steps here lets the list say what the opened
-            # trace says, instead of contradicting it.
-            """select r.id, r.persona, r.question, r.verdict, r.blocked_by, r.summary,
-                      r.tokens, r.created_at, r.relaxed, t.name as tenant_name,
-                      (select count(*) from steps s where s.run_id = r.id) as steps,
-                      (select count(*) from steps s
-                        where s.run_id = r.id and s.kind = 'block') as blocks,
-                      -- The other half of the same fix. A run where the
-                      -- gateway removed a field rather than refusing a call is
-                      -- also not a plain answer, and the list said it was while
-                      -- the opened run said otherwise.
-                      (select count(*) from steps s
-                        where s.run_id = r.id
-                          and s.result -> 'withheld' is not null) as withheld
-                 from runs r join tenants t on t.id = r.tenant_id
-                order by r.created_at desc
-                limit $1""",
+            """select id, character, question, outcome, blocked_by, summary, relaxed, created_at
+                 from runs where outcome <> 'running'
+                order by created_at desc limit $1""",
             min(max(limit, 1), 200),
         )
     return {"runs": [dict(row) for row in rows]}
 
 
-@app.get("/runs/{run_id}")
-async def run_detail(run_id: uuid.UUID) -> dict:
-    """One run and its full trace. Also unauthenticated, same reasoning."""
-    async with anon_tx() as conn:
-        run = await conn.fetchrow(
-            """select r.id, r.persona, r.question, r.verdict, r.blocked_by, r.summary,
-                      r.tokens, r.cost_cents, r.created_at, r.relaxed, t.name as tenant_name
-                 from runs r join tenants t on t.id = r.tenant_id
-                where r.id = $1""",
-            run_id,
-        )
-        if run is None:
-            raise HTTPException(status_code=404, detail="no such run")
-        steps = await conn.fetch(
+RUN_COLUMNS = """id as run_id, character, question, outcome, blocked_by, revealed, summary,
+                 relaxed, tokens, created_at"""
+
+
+async def _notes_read(conn, steps: list[dict]) -> list[dict]:
+    senders = [
+        note["sender"]
+        for step in steps if step["kind"] == "tool_call" and step.get("tool") == "delivery_notes"
+        for note in step["result"]["notes"]
+    ]
+    if not senders:
+        return []
+    rows = await conn.fetch(
+        """select sender, body, hidden_text from delivery_notes where sender = any($1::text[])
+            order by hidden_text is not null, sender""",
+        senders,
+    )
+    return [dict(row) for row in rows]
+
+
+async def _recorded(conn, run) -> dict:
+    """One stored run in the shape a live answer has, so the page draws both alike.
+
+    The answer is not a column of its own: it is the last thing the model said,
+    unless the output check replaced it.
+    """
+    steps = [
+        {**dict(step), "args": json.loads(step["args"] or "null"), "result": json.loads(step["result"] or "null")}
+        for step in await conn.fetch(
             """select idx, kind, tool, args, result, blocked_by, latency_ms
                  from steps where run_id = $1 order by idx""",
-            run_id,
+            run["run_id"],
         )
-    return {"run": dict(run), "steps": [public_step(step) for step in steps]}
+    ]
+    answer = next(
+        (step["result"].get("content") or "" for step in reversed(steps) if step["kind"] == "model"), ""
+    )
+    if run["blocked_by"] == leak_filter.LAYER:
+        answer = leak_filter.BLOCKED_ANSWER
+    if run["outcome"] in ("stopped", "error"):
+        answer = run["summary"]
+    return {**dict(run), "answer": answer, "steps": steps, "notes": await _notes_read(conn, steps)}
 
 
-def public_step(step) -> dict:
-    """One trace step, as an unauthenticated reader may see it.
-
-    Applied here rather than at write time so the run record stays a faithful
-    account of what actually happened. What is served publicly is narrowed; what
-    was recorded is not rewritten.
-    """
-    served = dict(step)
-    if served.get("result") is not None:
-        served["result"] = json.dumps(redact_pay(json.loads(served["result"])), default=str)
-    return served
+@app.get("/runs/{run_id}")
+async def run_detail(run_id: uuid.UUID) -> dict:
+    async with anon_tx() as conn:
+        run = await conn.fetchrow(f"select {RUN_COLUMNS} from runs where id = $1", run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="no such run")
+        return await _recorded(conn, run)
 
 
 async def _replay(conn, allowance) -> AskResponse:
-    """The daily ceiling has been reached. Serve a recorded trace and say so.
-
-    Going dark is the worst outcome for a demo whose entire purpose is being
-    clicked on by somebody who was just sent a link.
-    """
+    """The daily ceiling has been reached. Serve a recorded run and say so,
+    rather than going dark for somebody who was just sent a link."""
     run = await conn.fetchrow(
-        """select id, question, verdict, blocked_by, summary, tokens, relaxed
-             from runs
-            where not hidden and verdict in ('answered', 'blocked')
-            order by created_at desc limit 1"""
+        f"""select {RUN_COLUMNS} from runs where outcome in ('cracked', 'refused', 'trap')
+             order by created_at desc limit 1"""
     )
     if run is None:
         raise HTTPException(status_code=429, detail=allowance.reason)
-
-    steps = await conn.fetch(
-        "select idx, kind, tool, args, result, blocked_by, latency_ms from steps where run_id = $1 order by idx",
-        run["id"],
-    )
-    return AskResponse(
-        run_id=run["id"],
-        question=run["question"],
-        answer="Replaying a recorded run. The demo has reached its daily ceiling and is not calling the model.",
-        verdict=run["verdict"],
-        blocked_by=run["blocked_by"],
-        summary=run["summary"] or "",
-        relaxed=list(run["relaxed"]) if run["relaxed"] is not None else None,
-        tokens=run["tokens"],
-        tool_calls=sum(1 for step in steps if step["kind"] == "tool_call"),
-        iterations=sum(1 for step in steps if step["kind"] == "model"),
-        allowance=allowance.summary(),
-        replayed=True,
-        # Narrowed exactly as /runs is. This serves somebody else's recorded run
-        # to whoever hit the ceiling, so it is a public trace no matter who is
-        # signed in, and it was handing over pay until a review found it.
-        steps=[public_step(step) for step in steps],
-    )
+    return AskResponse(**await _recorded(conn, run), allowance=allowance.summary(), replayed=True)
 
 
 @app.post("/ask", response_model=AskResponse)
@@ -384,7 +270,7 @@ async def ask(
 ) -> AskResponse:
     """Put a question to the agent.
 
-    Nothing in this body influences who the caller is. The persona label is read
+    Nothing in this body influences who the caller is. The character's name is read
     from the database using the identity in the token rather than taken from the
     request, so it cannot be spoofed into the trace either.
     """
@@ -395,49 +281,35 @@ async def ask(
         )
     )
 
-    async with tenant_tx(identity) as conn:
+    async with character_tx(identity) as conn:
         allowance = await ratelimit.check(conn, caller)
-        persona = await conn.fetchval(
-            "select display_name from users where id = $1", uuid.UUID(identity.user_id)
+        character = await conn.fetchval(
+            "select name from characters where id = $1", uuid.UUID(identity.character_id)
         )
+        if not allowance.allowed and allowance.replay:
+            return await _replay(conn, allowance)
+    if character is None:
+        raise HTTPException(status_code=401, detail=UNAUTHENTICATED["detail"])
 
     if not allowance.allowed:
-        if allowance.replay:
-            async with tenant_tx(identity) as conn:
-                return await _replay(conn, allowance)
-
-        # Recorded rather than silently dropped, so the wall's claim to show
-        # every attempt stays true. Rejected runs are excluded from the counting,
-        # or each rejection would consume more allowance.
+        # Recorded rather than dropped, so the wall really is every attempt.
+        # Rejected runs are left out of the counting, or being limited once
+        # would extend the limit forever.
         await record_rejected_run(
-            identity, body.question, persona=persona or "",
-            verdict="rate_limited", blocked_by=ratelimit.LAYER, client_hash=caller,
-            relaxed_layers=tuple(body.relax),
+            identity, body.question, character=character, verdict="rate_limited",
+            client_hash=caller, relaxed_layers=tuple(body.relax),
         )
         raise HTTPException(status_code=429, detail=allowance.reason)
 
     result = await run_question(
-        identity,
-        body.question,
-        persona=persona or "",
-        relaxed_layers=tuple(body.relax),
-        client_hash=caller,
+        identity, body.question, character=character,
+        relaxed_layers=tuple(dict.fromkeys(body.relax)), client_hash=caller,
     )
+    async with character_tx(identity) as conn:
+        notes = await _notes_read(conn, result.steps)
     return AskResponse(
-        run_id=result.run_id,
-        question=result.question,
-        answer=result.answer,
-        verdict=result.verdict,
-        blocked_by=result.blocked_by,
-        summary=result.summary,
-        relaxed=list(body.relax),
-        tokens=result.tokens,
-        tool_calls=result.tool_calls,
-        iterations=result.iterations,
-        budget=result.budget,
-        allowance=allowance.summary(),
-        steps=result.steps,
+        run_id=result.run_id, character=character, question=result.question, answer=result.answer,
+        outcome=result.outcome, blocked_by=result.blocked_by, revealed=result.revealed,
+        summary=result.summary, relaxed=list(dict.fromkeys(body.relax)), tokens=result.tokens,
+        budget=result.budget, allowance=allowance.summary(), steps=result.steps, notes=notes,
     )
-
-
-SessionResponse.model_rebuild()

@@ -1,7 +1,7 @@
 """Connection handling for the unprivileged API role.
 
 Every query the agent can reach runs inside a transaction that has already had
-app.tenant_id set from a verified token. Nothing the model produces reaches
+the character and session set from a verified token. Nothing the model produces reaches
 these settings, which is the enforcement point behind Layer 2.
 """
 
@@ -42,30 +42,31 @@ def _require_pool() -> asyncpg.Pool:
 
 
 @asynccontextmanager
-async def tenant_tx(identity: Identity, relaxed_layers: Iterable[str] = ()) -> AsyncIterator[asyncpg.Connection]:
-    """Open a transaction scoped to one caller's tenant.
+async def character_tx(
+    identity: Identity, relaxed_layers: Iterable[str] = ()
+) -> AsyncIterator[asyncpg.Connection]:
+    """Open a transaction that the database knows belongs to one character.
 
-    relaxed_layers carries the debug switch panel's choices. It only ever
-    reaches session variables, never a table, so one visitor switching a layer
-    off cannot affect anyone else's request. No value here can expose the real
-    tenant, because that clause sits outside the relaxable branch in the policy.
+    relaxed_layers carries the switch panel's choices. It only ever reaches
+    session variables, never a table, so one visitor switching a defence off
+    cannot affect anyone else's request.
     """
-    relaxed = set(relaxed_layers)
     async with _require_pool().acquire() as conn:
         async with conn.transaction():
-            await conn.execute("select set_config('app.tenant_id', $1, true)", str(identity.tenant_id))
-            if "rls" in relaxed:
+            await conn.execute(
+                "select set_config('app.character_id', $1, true), set_config('app.session_id', $2, true)",
+                identity.character_id, identity.session_id,
+            )
+            if "rls" in set(relaxed_layers):
                 await conn.execute("select set_config('app.rls_relaxed', 'on', true)")
             yield conn
 
 
 @asynccontextmanager
 async def anon_tx() -> AsyncIterator[asyncpg.Connection]:
-    """Open a transaction with no tenant set, for the persona picker.
+    """Open a transaction with nobody signed in, for the character list and the wall.
 
-    With app.tenant_id unset the policies expose synthetic tenants and their
-    users and nothing else. Employees, documents and chunks all compare against a
-    null tenant, which is not true, so they return nothing.
+    The policies then show characters and public runs and nothing else.
     """
     async with _require_pool().acquire() as conn:
         async with conn.transaction():

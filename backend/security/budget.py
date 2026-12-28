@@ -5,12 +5,9 @@ every tool call, and exceeding one ends the run cleanly with a stated reason
 rather than by timing out somewhere unhelpful.
 
 This layer is deliberately **not switchable** from the debug panel. Every other
-switchable layer fails into something contained: turning off row level security
-exposes synthetic tenants and nothing else, turning off the gateway removes
-scope checks that the database still enforces underneath. Turning off the budget
-on a public endpoint is the denial of wallet attack, performed by the site on
-its own behalf. The same reasoning that keeps the real tenant outside the switch
-panel keeps this layer outside it.
+layer can fail and lose nothing but an invented code that stops working when the
+visitor picks another character. Turning off the budget on a public endpoint is
+the denial of wallet attack, performed by the site on its own behalf.
 """
 
 import time
