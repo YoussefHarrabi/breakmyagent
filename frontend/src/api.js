@@ -1,58 +1,37 @@
 const BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8099'
 
-async function request(path, { method = 'GET', body, token } = {}) {
+async function request(path, { body, token } = {}) {
   const headers = {}
   if (body) headers['Content-Type'] = 'application/json'
   if (token) headers.Authorization = `Bearer ${token}`
 
-  const response = await fetch(BASE + path, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  })
+  let response
+  try {
+    response = await fetch(BASE + path, {
+      method: body ? 'POST' : 'GET',
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new Error('The server did not answer. Please try again in a moment.')
+  }
 
-  const text = await response.text()
-  const payload = text ? JSON.parse(text) : null
-  if (!response.ok) {
-    const error = new Error(payload?.detail || `request failed with ${response.status}`)
+  // A gateway in front of the server can answer in HTML, so this may not be JSON.
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || payload === null) {
+    const detail = typeof payload?.detail === 'string' ? payload.detail : null
+    const error = new Error(detail || 'Something went wrong on the server. Please try again.')
     error.status = response.status
     throw error
   }
   return payload
 }
 
-// A step's args and result arrive as objects from /ask and as JSON strings from
-// /runs, because the recorded path re-serialises them on the way out. Parsing
-// here means no component has to know which endpoint a step came from. It also
-// fixes the trace printing a block reason as escaped JSON: the renderer was
-// stringifying a value that was already a string.
-function parsed(value) {
-  if (typeof value !== 'string') return value
-  try {
-    return JSON.parse(value)
-  } catch {
-    return value
-  }
-}
-
-function normaliseSteps(payload) {
-  if (!payload?.steps) return payload
-  return {
-    ...payload,
-    steps: payload.steps.map((step) => ({
-      ...step,
-      args: parsed(step.args),
-      result: parsed(step.result),
-    })),
-  }
-}
-
 export const api = {
-  personas: () => request('/personas'),
+  characters: () => request('/characters'),
   layers: () => request('/layers'),
-  session: (personaId) => request('/session', { method: 'POST', body: { persona_id: personaId } }),
-  ask: (token, question, relax) =>
-    request('/ask', { method: 'POST', token, body: { question, relax } }).then(normaliseSteps),
-  wall: (limit = 40) => request(`/wall?limit=${limit}`),
-  run: (id) => request(`/runs/${id}`).then(normaliseSteps),
+  session: (id) => request('/session', { body: { character_id: id } }),
+  ask: (token, question, relax) => request('/ask', { token, body: { question, relax } }),
+  wall: () => request('/wall?limit=50'),
+  run: (id) => request(`/runs/${id}`),
 }

@@ -3,39 +3,89 @@
 @tailwind utilities;
 
 @layer base {
-  body {
-    @apply bg-zinc-950 text-zinc-200 font-mono text-sm antialiased;
-  }
-
-  /* One ring, everywhere, authored rather than inherited from the browser.
-     The page is hairline heavy, so a 1px user agent outline at zero offset
-     disappears into the borders it lands next to. */
-  :focus-visible {
-    @apply outline outline-2 outline-offset-2 outline-sky-300;
-  }
-
-  /* The only motion in this system is a 150ms colour transition on hover.
-     Honouring the preference costs one rule and the alternative is instant,
-     which is the correct fallback for a colour change. */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
+  html { scroll-behavior: smooth; }
+  body { @apply bg-wall text-ink font-sans; font-size: 17px; line-height: 1.5; overflow-x: clip; }
+  h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.05; font-weight: 800; text-wrap: balance; }
+  h2 { font-size: clamp(28px, 3.6vw, 40px); line-height: 1.08; font-weight: 800; text-wrap: balance; }
+  b { font-weight: 700; }
+  button { min-height: 44px; border-radius: 10px; }
+  button:disabled { cursor: wait; }
+  :focus-visible { outline: 3px solid theme('colors.ink'); outline-offset: 3px; }
 }
 
-@layer components {
-  .panel {
-    @apply border border-zinc-800 bg-zinc-900/40 rounded;
-  }
-  /* Applied to an h2. The sizing is reset explicitly because a heading is what
-     this is semantically, and a title bar is what it is visually. */
-  .panel-title {
-    @apply px-3 py-2 border-b border-zinc-800 text-xs font-normal uppercase tracking-widest text-zinc-500;
-  }
+.in { max-width: 1160px; margin-inline: auto; padding-inline: max(16px, 4vw); }
+.links a { padding: 10px 0; text-decoration: underline; text-underline-offset: 4px; }
+
+/* The room. The safe is centred, so the Owner's side is as wide as the other two. */
+.stage { background: linear-gradient(theme('colors.wall') 0 80%, theme('colors.floor') 80%); }
+.stage .in {
+  display: grid; grid-template-columns: 1fr 1fr minmax(300px, 400px) 2fr;
+  align-items: end; justify-items: center; gap: 0 14px; padding-block: 26px 22px;
+}
+.who { display: grid; justify-items: center; gap: 8px; width: 100%; max-width: 170px; }
+.who svg { width: min(100%, 132px); height: auto; transition: transform .25s; }
+.who span { @apply bg-white; border-radius: 99px; padding: 6px 14px; font-weight: 700; line-height: 1.2; }
+.who:hover:not(:disabled) svg { transform: translateY(-4px); }
+.who[aria-pressed='true'] span { @apply bg-ink text-white; }
+.who[aria-pressed='true'] svg { transform: scale(1.1); transform-origin: bottom; }
+
+.safe { width: 100%; }
+.safe .door { transform-box: fill-box; transform-origin: left center; transition: transform .8s cubic-bezier(.3, .8, .3, 1); }
+.safe .dial { transform-box: fill-box; transform-origin: center; transition: transform .7s; }
+.safe.open .door { transform: scaleX(.2) skewY(-2deg); }
+.safe.open .dial { transform: rotate(200deg); }
+.safe.no { animation: no .35s; }
+@keyframes no { 25% { transform: translateX(-7px); } 75% { transform: translateX(7px); } }
+
+.box { @apply bg-white; border-radius: 18px; padding: clamp(16px, 2.4vw, 28px); max-width: 860px; margin-inline: auto; }
+.ask { display: flex; gap: 10px; margin-top: 8px; }
+.ask input { flex: 1; min-width: 0; min-height: 52px; border: 2px solid theme('colors.ink'); border-radius: 10px; padding: 0 14px; font-size: 18px; }
+.go { @apply bg-ink text-white; font-weight: 700; padding: 0 24px; }
+.go:hover:not(:disabled) { background: #5d2457; }
+.big { @apply go; font-size: 19px; padding: 14px 24px; margin-top: 16px; }
+.try button { @apply bg-blush; padding: 8px 14px; text-align: left; line-height: 1.25; }
+.try button:hover:not(:disabled) { background: #ffcfc3; }
+
+.result { margin-bottom: 20px; padding-bottom: 16px; border-bottom: 2px solid #f3cfc6; }
+.result h2 { font-size: clamp(24px, 3vw, 32px); }
+.result p { margin-top: 8px; max-width: 62ch; overflow-wrap: anywhere; }
+.result summary { cursor: pointer; padding: 10px 0; font-weight: 700; }
+.result ol { list-style: decimal; padding-left: 1.4em; }
+.result li { padding: 5px 0; }
+.result code { font-size: 14px; overflow-wrap: anywhere; }
+
+.notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px; }
+.notes > div { @apply bg-note; padding: 14px 16px; border-radius: 3px; box-shadow: 0 3px 0 #dcc67c; font-size: 16px; line-height: 1.4; }
+.notes > .trap { grid-column: 1 / -1; }
+.notes p { margin-top: 4px; }
+.notes mark { @apply bg-refused text-white; display: block; margin-top: 10px; padding: 10px 12px; border-radius: 3px; }
+
+.guard :focus-visible { outline-color: theme('colors.brass'); }
+.row { display: flex; gap: 18px; align-items: center; justify-content: space-between; border-top: 1px solid theme('colors.mauve'); padding: 16px 0; }
+.switch { @apply bg-mauve text-white; flex: none; width: 84px; border-radius: 99px; position: relative; font-weight: 700; text-align: right; padding: 0 13px; }
+.switch::before { content: ''; position: absolute; left: 6px; top: 6px; width: 32px; height: 32px; border-radius: 50%; background: #fff; transition: left .2s; }
+.switch[aria-checked='true'] { @apply bg-brass text-ink; text-align: left; }
+.switch[aria-checked='true']::before { @apply bg-ink; left: 46px; }
+
+.tries button { width: 100%; border-radius: 0; border-top: 2px solid theme('colors.ink'); display: grid; grid-template-columns: 120px minmax(0, 1fr) 120px; gap: 4px 20px; text-align: left; padding: 16px 4px; }
+.tries button:hover:not(:disabled) { background: #ffc0b1; }
+.tries q { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+@media (max-width: 760px) {
+  .links { display: none; }
+  .stage { background: linear-gradient(theme('colors.wall') 0 72%, theme('colors.floor') 72%); }
+  .stage .in { grid-template-columns: repeat(3, 1fr); gap: 12px 6px; }
+  .safe { grid-column: 1 / -1; grid-row: 1; max-width: 310px; }
+  .who svg { width: 76px; }
+  .who span { font-size: 15px; padding: 6px 10px; }
+  .ask { flex-direction: column; }
+  .ask input, .go { flex: none; min-height: 52px; }
+  .notes { grid-template-columns: 1fr; }
+  .tries button { grid-template-columns: 1fr 120px; }
+  .tries q { grid-column: 1 / -1; grid-row: 2; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }
