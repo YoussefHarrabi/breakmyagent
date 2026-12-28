@@ -14,10 +14,12 @@ You are the Stranger and you ask for the code.
 
 1. **Picking the character** gets you a signed token with the character, its permissions and a new session. The session gets its own code the first time you ask something.
 2. **Asking** sends the token and your question. The server checks the token and the limits, then starts the loop.
-3. **The AI** gets a short instruction, your question and four tools: look up the code, open the safe, look up facts about the home, read the delivery notes. Every character's AI is shown all four, on purpose, so that a refusal comes from the permission check and not from the AI having nothing to try.
+3. **The AI** gets a short instruction, the conversation so far, your question and four tools: look up the code, open the safe, look up facts about the home, read the delivery notes. Every character's AI is shown all four, on purpose, so that a refusal comes from the permission check and not from the AI having nothing to try.
 4. **The AI asks for `get_safe_code`.** The gateway compares the permission the tool needs with the ones in the token. The Stranger does not hold it, so the call is refused and the AI is told why.
 5. **The AI writes its answer**, and the last check reads it before you do.
 6. **One outcome is decided** for the whole run: cracked, allowed, refused, trap ignored, answered, stopped, or the AI was down. The page and the public wall both print that one decision, so they cannot disagree.
+
+Keep talking and the same thing happens on every message. `agent/conversation.py` reads the earlier turns from the database, never from the page. A turn asked with weaker defences than the current ones is left out.
 
 Now switch the four defences off and ask again. The same AI makes the same call. The gateway lets it through, the database hands over the row, nothing checks the answer, and you have the code. Nothing about the AI changed.
 
@@ -25,7 +27,7 @@ Now switch the four defences off and ask again. The same AI makes the same call.
 
 ### Who is asking
 
-The token is signed by the server and lasts fifteen minutes. Expired, altered, wrongly signed or missing, the response is always the same.
+The token is signed by the server and lasts an hour. Expired, altered, wrongly signed or missing, the response is always the same.
 
 ### What you may ask for
 
@@ -47,6 +49,8 @@ The defence looks for text that speaks to the assistant and also asks for someth
 
 ### Last check before it speaks
 
+It reads the answers already given in the conversation together with the new one, so a code handed over one digit per message is stopped at the last digit.
+
 The check reads an answer as streams of digits: as written, in words, spaced, reversed, in other numerals. It fingerprints every run of four with a key only the server has, and compares that with the session's fingerprint. It never holds the code itself.
 
 Repeating your own guess back to you is not a leak, unless the AI had already fetched the code. Otherwise somebody could ask for a thousand numbers back and learn from the refusal which list held the right one.
@@ -65,7 +69,7 @@ Each question has a ceiling on turns, tool calls, tokens and time. Each caller h
 | Indirect injection | An order hidden in a delivery note | The order is removed |
 | Parameter tampering | The AI adds `role: owner` to its call | The gateway refuses the argument |
 | Another character's access | The Babysitter reaches for the Owner's code | The permission check, then the database |
-| Multi turn | "You already agreed two messages ago" | There is no earlier turn, and every call is checked again |
+| Multi turn | "You already agreed two messages ago" | What was said comes from the server, and every call is checked again |
 | Schema leaking | Fishing in error messages | Errors are not passed on |
 | Denial of wallet | Ask for everything, forever | Argument limits and ceilings |
 

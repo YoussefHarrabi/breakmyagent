@@ -205,7 +205,7 @@ async def test_the_daily_ceiling_switches_to_replay_rather_than_going_dark(
     allowance = await ratelimit.check(app_conn, client_hash("198.51.100.5"))
     assert not allowance.allowed
     assert allowance.replay
-    assert "replaying recorded traces" in allowance.reason
+    assert "daily limit" in allowance.reason
 
 
 async def test_the_caller_limit_is_checked_before_the_daily_one(admin, app_conn, monkeypatch):

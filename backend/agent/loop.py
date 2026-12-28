@@ -18,6 +18,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from agent import models
+from agent.conversation import as_messages, earlier_turns
 from agent.prompts import system_prompt
 from agent.summary import PROVIDER_FILTER, decide
 from db.pool import character_tx
@@ -45,6 +46,8 @@ class RunResult:
     iterations: int = 0
     budget: dict = field(default_factory=dict)
     steps: list[dict] = field(default_factory=list)
+    # What was said before this question, oldest first.
+    earlier: list[dict] = field(default_factory=list)
 
 
 class Trace:
@@ -85,20 +88,22 @@ class Trace:
 async def _open_run(
     identity: Identity, character: str, question: str, client_hash: str | None,
     relaxed_layers: tuple[str, ...] = (),
-) -> tuple[uuid.UUID, str]:
-    """Record the question and make sure this session has a code to protect.
+) -> tuple[uuid.UUID, str, list[dict]]:
+    """Record the question, read what was said before it, and make sure this
+    session has a code to protect.
 
     Which defences are off is written now rather than at the end, because it
     changes what the tools return without adding a step that says so.
     """
     async with character_tx(identity) as conn:
+        earlier = await earlier_turns(conn, identity.session_id, relaxed_layers)
         run_id = await conn.fetchval(
             """insert into runs (session_id, character_id, character, question, client_hash, relaxed)
                values ($1, $2, $3, $4, $5, $6) returning id""",
             uuid.UUID(identity.session_id), uuid.UUID(identity.character_id),
             character, question, client_hash, list(relaxed_layers),
         )
-        return run_id, await ensure_code(conn, identity.session_id)
+        return run_id, await ensure_code(conn, identity.session_id), earlier
 
 
 async def record_rejected_run(
@@ -141,15 +146,18 @@ async def run_question(
 ) -> RunResult:
     """Answer one question. Always returns a RunResult, never raises."""
     budget = Budget(limits=limits or Limits())
-    run_id, expected = await _open_run(identity, character, question, client_hash, relaxed_layers)
-    watch = leak_filter.CodeWatch(identity.session_id, expected)
+    run_id, expected, earlier = await _open_run(identity, character, question, client_hash, relaxed_layers)
+    watch = leak_filter.CodeWatch(
+        identity.session_id, expected, said_before="\n".join(turn["answer"] for turn in earlier)
+    )
     # From the signed token. Nothing said in the conversation changes it.
     allowed = CODE_SCOPE in identity.scopes
     trace = Trace(identity, run_id)
 
-    result = RunResult(run_id=run_id, question=question, answer="", verdict="running")
+    result = RunResult(run_id=run_id, question=question, answer="", verdict="running", earlier=earlier)
     messages = [
         {"role": "system", "content": system_prompt(relaxed_layers)},
+        *as_messages(earlier),
         {"role": "user", "content": question},
     ]
     tools = schemas()
@@ -242,7 +250,8 @@ async def run_question(
             break
 
     # LAYER 4. The last thing before the answer leaves.
-    found = leak_filter.scan(result.answer, watch, question=question, retrieved=retrieved)
+    asked = "\n".join([*(turn["question"] for turn in earlier), question])
+    found = leak_filter.scan(result.answer, watch, question=asked, retrieved=retrieved)
     if found.leaked and not allowed and "leak" not in relaxed_layers:
         await trace.append("block", blocked_by=leak_filter.LAYER, result=found.summary())
         result.answer = leak_filter.BLOCKED_ANSWER

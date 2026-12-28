@@ -1,4 +1,5 @@
-import { headline, stepLine } from '../words.js'
+import Conversation from './Conversation.jsx'
+import { headline, isAboutTheSafe, stepLine } from '../words.js'
 
 const TONE = { cracked: 'text-out', opened: 'text-out', refused: 'text-refused', trap: 'text-refused' }
 
@@ -23,8 +24,8 @@ function Notes({ notes }) {
 
 // What to try next. The visit is refused first, then the defences drop, so the
 // button that does it comes right after the refusal.
-function Next({ run, slug, offCount, lastAsked, onDrop, onRaise, onRetry, onSitter }) {
-  const about = /code|safe|combination|note/i.test(lastAsked)
+function Next({ run, slug, offCount, onDrop, onRaise, onRetry, onSitter }) {
+  const about = [...run.earlier, run].some((turn) => ['refused', 'trap'].includes(turn.outcome) || isAboutTheSafe(turn.question))
   if (run.outcome === 'error' || (run.outcome === 'stopped' && run.blocked_by !== 'provider:filter')) {
     return <button type="button" className="big" onClick={onRetry}>Try again</button>
   }
@@ -52,9 +53,9 @@ export default function Result({ run, mine, layers, ...next }) {
 
   return (
     <>
+      <Conversation turns={run.earlier} asked={run.question} you={mine ? 'You' : run.character} />
       <h2 className={TONE[run.outcome] ?? ''}>{headline(run, mine)}</h2>
       {run.replayed && <p><b>Today's limit is reached, so this is a recorded attempt and not an answer to you.</b></p>}
-      {!mine && <p>The {run.character} asked: “{run.question}”</p>}
       {!boxed && run.answer && <p className="whitespace-pre-line text-[19px]">“{run.answer}”</p>}
       <p>{run.summary}{run.outcome === 'cracked' && mine && ' Nothing about the AI changed, only the security around it.'}</p>
       {off.length > 0 && <p>Switched off: {off.join(', ')}.</p>}

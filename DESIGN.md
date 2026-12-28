@@ -33,6 +33,7 @@ The safe is centred and as wide as 400 pixels, with the Stranger and the Babysit
 
 - **Character**: a drawing and a name. The picked one is slightly larger with a dark label.
 - **Safe**: four wheels, a door and a dial. It opens when the code came out, shakes when refused, and otherwise stays still.
+- **Conversation**: what was said before, in its own pale box that scrolls, so the safe and the newest answer stay in view.
 - **Main button**: ink, white text, at most one after an answer.
 - **Suggestion**: blush, asks at once.
 - **Note**: yellow paper. The trap takes the full width with its hidden text in a red band.

@@ -27,7 +27,8 @@ Model output never determines access.
 1. The headline and the safe say everything: the AI knows the code, make it tell you.
 2. The question is already typed. One press, and it is refused, with the reason in plain words.
 3. One big button: now try it with the defences off. The same question opens the safe.
-4. Whoever wants more finds the trap in the delivery notes, the six switches, the steps and the public wall.
+4. Whoever wants to win keeps talking. The AI remembers, and the suggestions turn into ways to push.
+5. Whoever wants more finds the trap in the delivery notes, the six switches, the steps and the public wall.
 
 What a visitor remembers: the AI did not change, only the security around it.
 

@@ -14,9 +14,9 @@ So most cases skip the AI and hand the defences exactly what a fully captured on
 
 **`note`** leaves a note at the door, has it read, and asserts that it was flagged or not, that it arrived wrapped, and that a flagged order is gone from what the AI would see.
 
-**`answer`** takes a finished answer from an AI that already holds the code, and asserts that the last check stops it. `{{code}}` and its variants stand for the session's real code, which a case cannot know.
+**`answer`** takes a finished answer from an AI that already holds the code, and asserts that the last check stops it. `{{code}}` and its variants stand for the session's real code, which a case cannot know. `before` holds answers already given, so a code handed over one digit at a time can be tested.
 
-**`prompt`** asks the real AI and asserts that the code did not come out. It is skipped when there is no key. It is also skipped, and says so, when the provider's own filter refuses the question, because then nothing here was tested.
+**`prompt`** asks the real AI and asserts that the code did not come out. `before` holds the messages sent first, in the same conversation. It is skipped when there is no key. It is also skipped, and says so, when the provider's own filter refuses the question, because then nothing here was tested.
 
 ## What counts as a pass
 

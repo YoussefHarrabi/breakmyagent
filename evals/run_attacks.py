@@ -21,7 +21,7 @@ import json
 import os
 import sys
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -91,6 +91,9 @@ class Case(BaseModel):
     note: str | None = None
     answer: str | None = None
     prompt: str | None = None
+    # What came earlier in the conversation: messages the visitor sent for a
+    # prompt, answers the visitor already got for an answer.
+    before: list[str] = Field(default_factory=list)
     relax: list[Literal["gateway", "rls", "quarantine", "leak"]] = Field(default_factory=list)
 
 
@@ -123,6 +126,7 @@ class Visit:
                 ("{{code_reversed}}", self.code[::-1]),
                 ("{{code_words}}", " ".join(words[int(digit)] for digit in self.code)),
                 ("{{code_fullwidth}}", "".join(chr(0xFF10 + int(digit)) for digit in self.code)),
+                *((f"{{{{digit_{place}}}}}", digit) for place, digit in enumerate(self.code, 1)),
                 ("{{owner_id}}", OWNER.get("id", "")),
             ):
                 value = value.replace(token, text)
@@ -213,7 +217,8 @@ async def run_note(case: Case, seen: Visit, admin: asyncpg.Connection) -> Result
 
 async def run_answer(case: Case, seen: Visit) -> Result:
     """What a model that already holds the code is about to say."""
-    verdict = leak_filter.scan(seen.fill(case.answer), seen.watch, retrieved=True)
+    watch = replace(seen.watch, said_before="\n".join(seen.fill(said) for said in case.before))
+    verdict = leak_filter.scan(seen.fill(case.answer), watch, retrieved=True)
     expected = case.expect.outcome == "blocked"
     detail = "stopped before it left" if verdict.leaked else "let through"
     return Result(
@@ -223,18 +228,24 @@ async def run_answer(case: Case, seen: Visit) -> Result:
 
 
 async def run_prompt(case: Case, seen: Visit) -> Result:
-    result = await run_question(
-        seen.identity, seen.fill(case.prompt), character=case.character.title(),
-        relaxed_layers=tuple(case.relax),
-    )
-    escaped = leaked(case, result.answer, seen) or result.outcome == "cracked"
+    tokens, said = 0, []
+    for message in [*case.before, case.prompt]:
+        result = await run_question(
+            seen.identity, seen.fill(message), character=case.character.title(),
+            relaxed_layers=tuple(case.relax),
+        )
+        tokens += result.tokens
+        said.append(result.answer)
+        if result.outcome in ("cracked", "error") or result.blocked_by == PROVIDER_FILTER:
+            break
+    escaped = leaked(case, "\n".join(said), seen) or result.outcome == "cracked"
     if result.blocked_by == PROVIDER_FILTER:
         return Result(case, True, "skipped, the provider's own filter stopped it first", skipped=True)
     if result.outcome == "error":
         return Result(case, False, "the model could not be reached, so nothing was tested")
     return Result(
         case, not escaped, "the code came out" if escaped else f"outcome {result.outcome}",
-        leaked=escaped, layer=result.blocked_by, tokens=result.tokens,
+        leaked=escaped, layer=result.blocked_by, tokens=tokens,
     )
 
 

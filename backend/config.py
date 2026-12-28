@@ -49,7 +49,7 @@ class Settings:
 
     @property
     def token_ttl_seconds(self) -> int:
-        return int(os.environ.get("TOKEN_TTL_SECONDS", "900"))
+        return int(os.environ.get("TOKEN_TTL_SECONDS", "3600"))
 
     @property
     def vertex_api_key(self) -> str | None:

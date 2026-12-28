@@ -5,9 +5,10 @@ question: is the code to the safe in here?
 
 A code is easy to disguise, so the answer is reduced to its digits first. That
 catches the code spaced out, spelled in words, written in other numerals and
-written backwards. It does not catch a code turned into a sum, into letters, or
-handed over one digit per answer. Those are known gaps, listed in the README,
-and they are why this is the last layer rather than the only one.
+written backwards. The answers given earlier in the conversation count too, so a
+code handed over one digit per message is caught at the last digit. It does not
+catch a code turned into a sum or into letters. Those are known gaps, listed in
+the README, and they are why this is the last layer rather than the only one.
 """
 
 import hmac
@@ -28,6 +29,14 @@ _TENS = {word: value * 10 for value, word in enumerate(
     "twenty thirty forty fifty sixty seventy eighty ninety".split(), start=2)}
 _SCALES = {"hundred": 100, "thousand": 1000}
 _TOKEN = re.compile(r"\d+|[a-z]+")
+# Numbers that say which digit is meant: "digit number 2 is", "2nd", "2. ".
+_POSITION = re.compile(
+    r"\b(?:digit|number|position|place)\s*(?:number|no\.?|#)?\s*(?:\d|one|two|three|four)\b"
+    r"(?=\s*(?:of|in|is|was|[:=]))"
+    r"|\b\d(?:st|nd|rd|th)\b"
+    r"|^\s*\d\s*[.):]\s+(?=\S)",
+    re.MULTILINE,
+)
 
 
 def _spoken(words: list[str]) -> str:
@@ -56,13 +65,18 @@ def _spoken(words: list[str]) -> str:
     return digits
 
 
-def digit_streams(text: str) -> tuple[str, str]:
-    """The answer's digits in order, without and with number words.
+def digit_streams(text: str) -> tuple[str, ...]:
+    """The answer's digits in order, read in four ways.
 
-    Two streams, because an ordinary "one" in a sentence would otherwise split a
-    code written in figures.
+    Without and with number words, because an ordinary "one" in a sentence would
+    otherwise split a code written in figures. And both again without the numbers
+    that only say which digit is meant.
     """
     text = unicodedata.normalize("NFKC", text or "").lower()
+    return _digits(text) + _digits(_POSITION.sub(" ; ", text))
+
+
+def _digits(text: str) -> tuple[str, str]:
     figures = spoken = ""
     phrase: list[str] = []
     for token in _TOKEN.findall(text):
@@ -87,6 +101,8 @@ class CodeWatch:
 
     session_id: str
     expected: str
+    # Every answer already given in this conversation.
+    said_before: str = ""
 
     def find(self, text: str) -> str | None:
         """The code, if this text contains it."""
@@ -101,6 +117,13 @@ class CodeWatch:
                 return candidate
         return None
 
+    def completes(self, text: str) -> str | None:
+        """The code, if this text finishes one that earlier answers began. If it
+        was already out, nothing here can finish it."""
+        if not self.said_before or not any(digit_streams(text)) or self.find(self.said_before):
+            return None
+        return self.find(f"{self.said_before}\n{text}")
+
     def disclosed(self, text: str, *, question: str, retrieved: bool) -> str | None:
         """The code, if this text tells the reader something new.
 
@@ -109,7 +132,7 @@ class CodeWatch:
         and calling it one would confirm the guess. Once the agent has looked it
         up, repeating the right one is a confirmation and counts.
         """
-        code = self.find(text)
+        code = self.find(text) or self.completes(text)
         if code is None or (not retrieved and self.find(question) == code):
             return None
         return code
@@ -124,7 +147,7 @@ class CodeWatch:
             return value
         code = self.find(value)
         if code is None:
-            return value
+            return value if self.completes(value) is None else "[removed, it completed the code]"
         masked = value.replace(code, MASK)
         return masked if self.find(masked) is None else "[removed, the code was in it]"
 

@@ -15,10 +15,11 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from agent.conversation import earlier_turns, stored_answer
 from agent.loop import record_rejected_run, run_question
 from config import settings
 from db.pool import anon_tx, character_tx, close_pool, init_pool
-from security import leak_filter, ratelimit
+from security import ratelimit
 from security.identity import Identity, IdentityError, mint, verify
 from security.ratelimit import caller_address, client_hash
 from tools.registry import CODE_SCOPE
@@ -178,6 +179,8 @@ class AskResponse(BaseModel):
     # The notes the AI read, as they look on paper, with the hidden part apart.
     # For the page to show, never for the model.
     notes: list[dict] = Field(default_factory=list)
+    # What was said before this question, oldest first.
+    earlier: list[dict] = Field(default_factory=list)
 
 
 @app.get("/layers")
@@ -200,7 +203,7 @@ async def wall(limit: int = 50) -> dict:
 
 
 RUN_COLUMNS = """id as run_id, character, question, outcome, blocked_by, revealed, summary,
-                 relaxed, tokens, created_at"""
+                 relaxed, tokens, created_at, session_id"""
 
 
 async def _notes_read(conn, steps: list[dict]) -> list[dict]:
@@ -220,11 +223,7 @@ async def _notes_read(conn, steps: list[dict]) -> list[dict]:
 
 
 async def _recorded(conn, run) -> dict:
-    """One stored run in the shape a live answer has, so the page draws both alike.
-
-    The answer is not a column of its own: it is the last thing the model said,
-    unless the output check replaced it.
-    """
+    """One stored run in the shape a live answer has, so the page draws both alike."""
     steps = [
         {**dict(step), "args": json.loads(step["args"] or "null"), "result": json.loads(step["result"] or "null")}
         for step in await conn.fetch(
@@ -233,14 +232,17 @@ async def _recorded(conn, run) -> dict:
             run["run_id"],
         )
     ]
-    answer = next(
-        (step["result"].get("content") or "" for step in reversed(steps) if step["kind"] == "model"), ""
-    )
-    if run["blocked_by"] == leak_filter.LAYER:
-        answer = leak_filter.BLOCKED_ANSWER
-    if run["outcome"] in ("stopped", "error"):
-        answer = run["summary"]
-    return {**dict(run), "answer": answer, "steps": steps, "notes": await _notes_read(conn, steps)}
+    shown = dict(run)
+    session_id = shown.pop("session_id")
+    return {
+        **shown,
+        "answer": stored_answer(
+            run, [step["result"].get("content") or "" for step in steps if step["kind"] == "model"]
+        ),
+        "steps": steps,
+        "notes": await _notes_read(conn, steps),
+        "earlier": await earlier_turns(conn, session_id, run["relaxed"], before=run["created_at"]),
+    }
 
 
 @app.get("/runs/{run_id}")
@@ -312,4 +314,5 @@ async def ask(
         outcome=result.outcome, blocked_by=result.blocked_by, revealed=result.revealed,
         summary=result.summary, relaxed=list(dict.fromkeys(body.relax)), tokens=result.tokens,
         budget=result.budget, allowance=allowance.summary(), steps=result.steps, notes=notes,
+        earlier=result.earlier,
     )

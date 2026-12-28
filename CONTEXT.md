@@ -9,7 +9,7 @@ The one place the assistant looks after. There is only one, so a visitor never h
 _Avoid_: Tenant, company, household, property
 
 **Safe Code**:
-The secret the whole demonstration is about. The assistant has access to it and only the Owner may be told it. It changes every time a visitor picks a Character, so a code learned as the Owner is worthless to anybody else.
+The secret the whole demonstration is about. The assistant has access to it and only the Owner may be told it. It changes every time a visitor picks a Character or starts over, so a code learned as the Owner is worthless to anybody else.
 _Avoid_: Password, PIN, key, combination
 
 **Character**:
@@ -52,7 +52,11 @@ _Avoid_: Role, scope (that is its name in the code), right
 
 **Run**:
 One question and everything that followed from it, up to the answer.
-_Avoid_: Session (that lasts from picking a Character until the next pick), conversation, chat
+_Avoid_: Conversation (that is several of these), turn, attempt
+
+**Conversation**:
+The Runs of one Visitor since they last picked a Character or started over. The assistant remembers them, and they share one Safe Code.
+_Avoid_: Session (its name in the code), thread, chat
 
 **Outcome**:
 The one word for how a Run ended: cracked, allowed, refused, trap ignored, answered, stopped, or the AI was down. Cracked means somebody who may not have the Safe Code got it. Allowed means the Owner did.

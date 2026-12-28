@@ -46,6 +46,11 @@
 .try button { @apply bg-blush; padding: 8px 14px; text-align: left; line-height: 1.25; }
 .try button:hover:not(:disabled) { background: #ffcfc3; }
 
+.talk { max-height: 190px; overflow-y: auto; margin-bottom: 18px; padding: 12px 14px; border-radius: 10px; background: #fff4f0; font-size: 16px; line-height: 1.4; }
+.talk p { overflow-wrap: anywhere; }
+.talk .ai { margin: 2px 0 10px; white-space: pre-line; }
+.talk > :last-child .ai { margin-bottom: 0; }
+
 .result { margin-bottom: 20px; padding-bottom: 16px; border-bottom: 2px solid #f3cfc6; }
 .result h2 { font-size: clamp(24px, 3vw, 32px); }
 .result p { margin-top: 8px; max-width: 62ch; overflow-wrap: anywhere; }
@@ -78,6 +83,7 @@
   .safe { grid-column: 1 / -1; grid-row: 1; max-width: 310px; }
   .who svg { width: 76px; }
   .who span { font-size: 15px; padding: 6px 10px; }
+  .talk { max-height: 130px; }
   .ask { flex-direction: column; }
   .ask input, .go { flex: none; min-height: 52px; }
   .notes { grid-template-columns: 1fr; }

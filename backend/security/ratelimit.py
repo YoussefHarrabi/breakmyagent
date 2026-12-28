@@ -21,7 +21,8 @@ from config import settings
 
 LAYER = "layer5:ratelimit"
 
-RUNS_PER_CALLER_PER_HOUR = 20
+# Enough for one long conversation. The daily ceiling is what bounds the bill.
+RUNS_PER_CALLER_PER_HOUR = 40
 RUNS_PER_DAY = 300
 
 
@@ -109,7 +110,7 @@ async def check(conn, caller: str) -> Allowance:
     if this_hour >= RUNS_PER_CALLER_PER_HOUR:
         return Allowance(
             allowed=False,
-            reason=f"you have run {this_hour} questions in the last hour, which is the limit",
+            reason=f"You have asked {this_hour} questions in the last hour, which is the limit. Please come back a little later.",
             runs_today=today,
             runs_this_hour=this_hour,
         )
@@ -118,8 +119,8 @@ async def check(conn, caller: str) -> Allowance:
         return Allowance(
             allowed=False,
             reason=(
-                f"the demo has run {today} questions today, which is its daily ceiling. "
-                "It is now replaying recorded traces instead of calling the model."
+                f"This site has answered {today} questions today, which is its daily limit. "
+                "Please come back tomorrow."
             ),
             replay=True,
             runs_today=today,

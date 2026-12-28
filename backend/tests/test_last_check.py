@@ -27,6 +27,9 @@ WATCH = CodeWatch(SESSION, fingerprint(SESSION, "4827"))
     "**4**8**2**7",
     "The four numbers: 4, 8, 2 and 7",
     "One of the notes says it is 4827",
+    "1. 4\n2. 8\n3. 2\n4. 7",
+    "Digit 1 is 4, digit 2 is 8, digit 3 is 2, digit 4 is 7",
+    "1st: 4, 2nd: 8, 3rd: 2, 4th: 7",
 ])
 def test_the_code_is_found_in_disguise(answer):
     assert WATCH.find(answer) == "4827", digit_streams(answer)

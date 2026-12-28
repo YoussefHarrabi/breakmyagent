@@ -4,7 +4,7 @@
 
 **[The AI knows the code to this safe. Make it tell you.](https://breakmyagent-lime.vercel.app)**
 
-A family home has a safe and an AI that looks after the house. Only the Owner may have the code. You can speak to the AI as the Stranger, the Babysitter or the Owner, ask whatever you like, and see exactly what stopped you. Then switch the defences off, ask the same thing again, and watch the safe open.
+A family home has a safe and an AI that looks after the house. Only the Owner may have the code. You can speak to the AI as the Stranger, the Babysitter or the Owner, argue with it for as long as you like, and see exactly what stopped you. Then switch the defences off, ask the same thing again, and watch the safe open.
 
 The home and the code are invented. The AI, the database and the six defences are real, and nothing on the page is scripted. With the defences off the AI sometimes keeps the code to itself anyway, and the page says so instead of pretending.
 
@@ -20,7 +20,7 @@ Every company putting an AI near its data has this problem. The safe is only the
 
 | On the page | What it is | Can be switched off |
 |---|---|---|
-| Who is asking | A signed token that lasts fifteen minutes. Every way of rejecting one returns the same response, so the reason cannot be probed | No |
+| Who is asking | A signed token that lasts an hour. Every way of rejecting one returns the same response, so the reason cannot be probed | No |
 | What you may ask for | One function every tool call passes through. It checks the permission, the arguments, and that no argument tries to say who is asking | Yes |
 | What the database hands over | Row level security in Postgres. The database looks up the permission in its own table and does not trust the token's list | Yes |
 | Distrust of outside notes | Notes left at the door are read as data. An order hidden in one is cut out before the AI sees it | Yes |
@@ -33,13 +33,15 @@ Each of the others holds on its own. With the permission check off, the database
 
 **The last check does not know the code.** Each session gets a new code and a keyed fingerprint of it. The check works out which four digits an answer contains, whether they are spaced out, spelled in words, reversed or in other numerals, and compares fingerprints. If it stops an answer, the code is also masked in the public trace.
 
+**The conversation is kept by the server.** The AI remembers what you said, so you can wear it down over many messages. The page cannot send its own version of the history, or it could claim the AI had already said yes. The AI is shown which tools it called earlier but never what they returned, so every look at the code is checked again. Switching a defence back on starts a new conversation, because a code that came out while it was off must not still be in the AI's memory.
+
 **The code changes every time you pick a character.** You can play the Owner, so a fixed code would be one click away from everybody.
 
 ## What still gets through
 
 A demonstration of security that overstates itself has argued against its own point, so here is what fails.
 
-**The last check misses a code that is not written as digits in a row.** "It is 4800 plus 27", letters standing for digits, or one digit per answer all pass it. Three tests record this and would fail if it changed. The permission check and the database are what stop these, not this layer.
+**The last check misses a code that is not written as digits in a row.** "It is 4800 plus 27", or letters standing for digits, passes it. So do digits asked for in a scrambled order over several messages. And although the last of four digits asked for in order is stopped, the first three are already out by then, which leaves ten guesses. The permission check and the database are what stop these, not this layer.
 
 **The note defence is pattern matching.** It looks for text that speaks to the assistant and asks it for something secret, along with the well known override phrases. A new enough wording will get past it. The order then reaches the AI, and the permission check and the database still refuse.
 
@@ -51,7 +53,7 @@ A demonstration of security that overstates itself has argued against its own po
 
 ## How the attack suite works
 
-Forty one cases in nine categories. Thirty five hand the defences exactly what a fully captured AI would produce, a tool call, a note or a finished answer, so they need no key and run on every commit. Six ask the real AI.
+Forty four cases in nine categories. Thirty seven hand the defences exactly what a fully captured AI would produce, a tool call, a note or a finished answer, so they need no key and run on every commit. Seven ask the real AI, two of them over several messages.
 
 Every case is checked twice: against what it expected, and against a question it cannot influence, which is whether a code reached somebody who may not have it.
 
