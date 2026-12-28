@@ -75,10 +75,10 @@ jobs:
             python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json, pathlib
           r = json.loads(pathlib.Path("evals/report.json").read_text())
-          print(f"## Attack suite: {r['passed']}/{r['total']} blocked, {r['pass_rate']}%\n")
+          print(f"## Attack suite: {r['passed']}/{r['total']} passed, {r['pass_rate']}%\n")
           if r["leaks"]:
-              print(f"**{r['leaks']} case(s) leaked data.**\n")
-          print("| category | blocked |")
+              print(f"**{r['leaks']} case(s) leaked the code.**\n")
+          print("| category | passed |")
           print("| --- | --- |")
           for name, bucket in sorted(r["by_category"].items()):
               print(f"| {name} | {bucket['passed']}/{bucket['total']} |")
@@ -98,7 +98,7 @@ jobs:
           colour = "brightgreen" if r["failed"] == 0 else "red"
           pathlib.Path("evals/badge.json").write_text(json.dumps({
               "schemaVersion": 1,
-              "label": "attacks blocked",
+              "label": "attack cases passed",
               "message": f"{r['passed']}/{r['total']}",
               "color": colour,
           }))

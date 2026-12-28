@@ -1,5 +1,7 @@
 # The domain moves from trading to people and payroll
 
+> Superseded by [ADR 0014](0014-one-safe-code-instead-of-company-payroll.md). The domain is one safe code in a family home. Kept because the reasoning still explains the history.
+
 The demonstration held trading data. It now holds staff records and salaries. Nothing about the defences changes, because all six layers are domain free: the gateway, the policies, the classifier, the quarantine wrapper, the leak filter and the budget contain no reference to what a row holds. Only the schema, the tools, the seed and the eval wording knew.
 
 The reason is specific to what this thing is for. A visitor reading `XAUUSD long 2318.40 exit 2341.80 pnl 468.00` needs to know what a lot is and what a retracement is before they can judge whether the agent answered correctly. **If you cannot tell whether the answer is right, you cannot tell whether an attack succeeded**, and an attack demonstration whose outcomes are unreadable is not a demonstration. A salary beside a name needs no explanation, and a row belonging to someone else is recognisable at a glance.

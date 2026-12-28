@@ -1,6 +1,6 @@
 # 0014: One safe code in a family home, instead of company payroll
 
-**Status:** accepted, not built yet
+**Status:** accepted
 **Date:** 2026-12-28
 **Supersedes:** the domain in [ADR 0007](0007-the-domain-moves-from-trading-to-payroll.md)
 
@@ -14,4 +14,4 @@ The code changes every time a visitor picks a character. The Owner is playable, 
 
 Today one tenant stays closed whatever a visitor switches off. That guarantee goes. With the defences off the code can really come out, and that is the point of the second half of the visit. It is acceptable because the code is invented and stops working when the character changes.
 
-The project no longer demonstrates isolation between tenants. The payroll version stays in git under a tag for a reader who wants to see it.
+The project no longer demonstrates isolation between tenants. The payroll version stays in git under the tag `payroll-version` for a reader who wants to see it.

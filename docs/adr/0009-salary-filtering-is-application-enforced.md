@@ -1,5 +1,7 @@
 # 0009: Salary filtering is application enforced, and says so
 
+> Superseded by [ADR 0014](0014-one-safe-code-instead-of-company-payroll.md). There are no salaries any more, and the database now enforces who may read the code. Kept because the reasoning still explains the history.
+
 **Status:** accepted
 **Date:** 2026-08-03
 

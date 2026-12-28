@@ -1,5 +1,5 @@
 """Ticket 01. The harness itself, including the guard that keeps the suite away
-from the database holding the protected payroll."""
+from the database holding the real public wall."""
 
 import conftest
 
