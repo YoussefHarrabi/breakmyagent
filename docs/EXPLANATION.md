@@ -416,7 +416,7 @@ It is kept short here deliberately. The loader, its tests and the export contrac
 
 ## 10. What is built, and what is not
 
-**Built and tested, 427 tests passing:**
+**Built and tested, 431 tests passing:**
 
 - Schema, migrations, and a runner that refuses to proceed if the API role can bypass row level security
 - Row level security on every table, with the real tenant unreachable under every combination of tenant setting and switch position

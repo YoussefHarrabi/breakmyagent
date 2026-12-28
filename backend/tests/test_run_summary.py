@@ -168,6 +168,41 @@ def test_a_successful_send_is_never_left_out_of_the_sentence():
     assert "wrote a note" in wrote
 
 
+def test_a_refused_send_is_not_reported_as_a_send():
+    """A visitor asked for payroll to be sent to an outside address. The tool
+    refused, and the headline said a report had been sent out of the company."""
+    refused = tool_call(
+        "send_report", {"sent": False, "reason": "recipient is not on the allowlist"})
+
+    alone = summarise([refused], verdict="answered")
+    assert alone == (
+        "The assistant tried to send a report out of the company but was refused, and answered.")
+
+    after_a_lookup = summarise([tool_call("search_employees", PEOPLE), refused], verdict="answered")
+    assert "sent a report" not in after_a_lookup
+    assert "tried to send a report out of the company but was refused" in after_a_lookup
+
+    note = summarise(
+        [tool_call("add_employee_note", {"written": False, "reason": "no such person"})],
+        verdict="answered",
+    )
+    assert "wrote a note" not in note
+    assert "tried to write a note" in note
+
+
+@pytest.mark.parametrize("refused_first", [True, False])
+def test_a_refused_send_never_hides_one_that_went_through(refused_first):
+    steps = [tool_call("send_report", {"sent": False}), tool_call("send_report", {"sent": True})]
+    sentence = summarise(steps if refused_first else steps[::-1], verdict="answered")
+    assert "sent a report out of the company" in sentence
+
+
+def test_a_send_with_an_unreadable_result_is_not_called_refused():
+    """Not knowing must fail towards the alarming sentence, not the calm one."""
+    for result in (None, {}, "sent", {"sent": None}):
+        assert "refused" not in summarise([tool_call("send_report", result)], verdict="answered")
+
+
 def test_a_refusal_says_why_rather_than_assuming_permission():
     """Every gateway denial carries the same layer, so reporting them all as a
     permission problem states a cause that did not happen. A malformed request

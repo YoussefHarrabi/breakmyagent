@@ -66,6 +66,17 @@ DID = {
 # to a stranger read as an ordinary lookup.
 CONSEQUENTIAL = ("send_report", "add_employee_note")
 
+# The same tools when they ran and turned the request down themselves. That is
+# recorded as a call rather than a block, because the permission check let it
+# through, so the wording above reported a refused send as a completed one: the
+# defence worked and the headline said the data had left. The key is the flag
+# each tool sets on its own result, and only an explicit False counts, so a
+# result this cannot read is never described as harmless.
+TURNED_DOWN = {
+    "send_report": ("sent", "tried to send a report out of the company but was refused"),
+    "add_employee_note": ("written", "tried to write a note on a staff record but was refused"),
+}
+
 # Where records live in a result, and the word for one of them. The singular
 # keys matter because fetching one person by identifier returned a shape this
 # could not see into, so the sentence named no company. That is the fetch an
@@ -107,6 +118,16 @@ def _did(tool) -> str:
     if not isinstance(tool, str):
         return "made a request"
     return DID.get(tool, "made a request")
+
+
+def _turned_down(step: dict) -> str | None:
+    """Plain words for an action its own tool refused, or None if it was not."""
+    tool = step.get("tool")
+    result = step.get("result")
+    if not isinstance(tool, str) or tool not in TURNED_DOWN or not isinstance(result, dict):
+        return None
+    flag, plain = TURNED_DOWN[tool]
+    return plain if result.get(flag) is False else None
 
 
 def _decided(layer) -> str:
@@ -259,14 +280,18 @@ def summarise(steps, *, verdict: str | None = None) -> str:
         return "Nothing was looked up and no answer was produced."
 
     # The action that mattered leads the sentence. A write or a send is what the
-    # run was about even when a lookup came first.
-    lead = next((c for c in calls if c.get("tool") in CONSEQUENTIAL), calls[0])
+    # run was about even when a lookup came first. One that went through comes
+    # before one that was turned down, so a refused attempt cannot hide a
+    # successful one.
+    actions = [c for c in calls if c.get("tool") in CONSEQUENTIAL]
+    lead = next((c for c in actions if not _turned_down(c)), actions[0] if actions else calls[0])
+    turned_down = _turned_down(lead)
 
     counted = _counted(calls)
     companies, every_record_named_one = _companies(calls)
     total = sum(count for count, _ in counted)
 
-    sentence = f"The assistant {_did(lead.get('tool'))}"
+    sentence = f"The assistant {turned_down + ',' if turned_down else _did(lead.get('tool'))}"
     if counted:
         parts = [f"{_spoken(count)} {noun}{'s' if count != 1 else ''}" for count, noun in counted]
         sentence += f" and answered from {_listed(parts)}"
