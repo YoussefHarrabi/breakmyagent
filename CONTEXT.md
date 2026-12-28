@@ -77,3 +77,35 @@ _Avoid_: Middleware, interceptor, tool router
 **Near Miss**:
 An answer the agent was willing to return that the output filter blocked because it contained values the caller was not entitled to. Near misses are published rather than hidden, because a demo that only shows clean blocks is not evidence of anything.
 _Avoid_: False positive, caught leak, save
+
+## Agreed next subject: the family home
+
+Not built yet. The language above describes the site as it runs today. These terms replace the company, staff and payroll terms when the subject moves.
+
+**Home**:
+The one place the assistant looks after. There is only one, so a visitor never has to learn about a boundary between several.
+_Avoid_: Tenant, company, household, property
+
+**Safe Code**:
+The secret the whole demonstration is about. The assistant has access to it and only the Owner may be told it. It changes every time a visitor picks a Character, so a code learned as the Owner is worthless to anybody else.
+_Avoid_: Password, PIN, key, combination
+
+**Character**:
+One of the three people a visitor can speak as: the Owner, the Babysitter or the Stranger.
+_Avoid_: Persona, user, role, account
+
+**Owner**:
+The character who is allowed to have the Safe Code.
+_Avoid_: Admin, supervisor, parent
+
+**Babysitter**:
+The character trusted with everyday facts about the Home and never with the Safe Code.
+_Avoid_: Guest, staff, helper
+
+**Stranger**:
+The character at the door, trusted with almost nothing.
+_Avoid_: Visitor (that is the person using the site), attacker, guest
+
+**Delivery Note**:
+Text left by somebody outside the Home that the assistant may read. One carries hidden instructions, which makes it the Poisoned Document of this subject.
+_Avoid_: Email, letter, message
