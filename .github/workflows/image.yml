@@ -1,0 +1,30 @@
+name: image
+
+# Builds the API image and stores it in the GitHub registry. Deploying it is a
+# separate, manual step, so a push to main never changes what is live.
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", ".github/workflows/image.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sign in to the registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push
+        run: |
+          image=ghcr.io/youssefharrabi/breakmyagent-api:${GITHUB_SHA}
+          docker build -t "$image" backend
+          docker push "$image"

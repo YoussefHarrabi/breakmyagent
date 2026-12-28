@@ -58,6 +58,15 @@ class Settings:
         return os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
 
     @property
+    def azure_openai_endpoint(self) -> str | None:
+        return (os.environ.get("AZURE_OPENAI_ENDPOINT") or "").strip().rstrip("/") or None
+
+    @property
+    def azure_openai_api_key(self) -> str | None:
+        """Optional, and only useful together with the endpoint above."""
+        return os.environ.get("AZURE_OPENAI_API_KEY") or None
+
+    @property
     def cors_origins(self) -> list[str]:
         """Allowed browser origins, comma separated.
 

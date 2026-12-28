@@ -17,7 +17,19 @@ from tools import gateway
 
 # Captured before the harness forces the local encoder, so the hosted tests can
 # tell a missing credential from a suppressed one.
-CONFIGURED_KEY = os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+# Azure first, the same preference active_provider has.
+if os.environ.get("AZURE_OPENAI_ENDPOINT") and os.environ.get("AZURE_OPENAI_API_KEY"):
+    HOSTED = "azure"
+    HOSTED_ENV = {
+        name: os.environ[name] for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY")
+    }
+elif os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+    HOSTED = "vertex"
+    HOSTED_ENV = {
+        "VERTEX_API_KEY": os.environ.get("VERTEX_API_KEY") or os.environ["GOOGLE_API_KEY"]
+    }
+else:
+    HOSTED, HOSTED_ENV = None, {}
 
 
 # Chunking
@@ -139,8 +151,9 @@ async def hosted_corpus(monkeypatch, admin, corpus):
     """
     from db.ingest import ingest
 
-    monkeypatch.setenv("VERTEX_API_KEY", CONFIGURED_KEY)
-    monkeypatch.setenv("EMBEDDING_PROVIDER", "vertex")
+    for name, value in HOSTED_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", HOSTED)
     await ingest(admin, quiet=True)
     try:
         yield
@@ -149,7 +162,7 @@ async def hosted_corpus(monkeypatch, admin, corpus):
         await ingest(admin, quiet=True)
 
 
-@pytest.mark.skipif(not CONFIGURED_KEY, reason="no hosted encoder credential configured")
+@pytest.mark.skipif(HOSTED is None, reason="no hosted encoder credential configured")
 async def test_paraphrased_questions_find_the_right_document(identity_for, hosted_corpus):
     """Was a deliberately failing test recording what the local encoder could
     not do. The hosted encoder does it, so it is now an assertion.

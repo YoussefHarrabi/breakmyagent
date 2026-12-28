@@ -81,7 +81,15 @@ VERTEX_URL = (
 VERTEX_BATCH = 100
 REQUEST_TIMEOUT_SECONDS = 60
 
-PROVIDERS = ("vertex", "local")
+# The deployment name rather than the model name, which on Azure are separate
+# things. The model is asked for 768 dimensions so the column does not change.
+AZURE_DEPLOYMENT = (
+    os.environ.get("AZURE_EMBEDDING_DEPLOYMENT", "").strip() or "text-embedding-3-small"
+)
+AZURE_URL = "{endpoint}/openai/deployments/{deployment}/embeddings?api-version=2024-10-21"
+AZURE_BATCH = 100
+
+PROVIDERS = ("azure", "vertex", "local")
 
 # Seeded, so the projection is identical across processes and runs. Anything
 # else would mean a chunk embedded today failing to match a query embedded
@@ -102,8 +110,8 @@ def active_provider() -> str:
     """Which encoder will be used, decided here and nowhere else.
 
     Explicit rather than a fallback inside an exception handler. Set
-    EMBEDDING_PROVIDER to force one, otherwise a credential selects the hosted
-    encoder and its absence selects the local one.
+    EMBEDDING_PROVIDER to force one, otherwise a credential selects a hosted
+    encoder, Azure before Vertex, and the absence of both selects the local one.
     """
     configured = (os.environ.get("EMBEDDING_PROVIDER") or "").strip().lower()
     if configured:
@@ -116,8 +124,20 @@ def active_provider() -> str:
                 "EMBEDDING_PROVIDER is vertex but no key is set. Refusing to fall back to the "
                 "local encoder, because that would silently leave retrieval worse than documented."
             )
+        if configured == "azure" and not _azure_configured():
+            raise EmbeddingError(
+                "EMBEDDING_PROVIDER is azure but the endpoint or the key is not set. Refusing to "
+                "fall back to another encoder, because that would silently change what retrieval "
+                "returns."
+            )
         return configured
+    if _azure_configured():
+        return "azure"
     return "vertex" if _api_key() else "local"
+
+
+def _azure_configured() -> bool:
+    return bool(settings.azure_openai_endpoint and settings.azure_openai_api_key)
 
 
 def _api_key() -> str | None:
@@ -171,6 +191,49 @@ def _embed_local(texts: list[str]) -> list[list[float]]:
     model, projection = _load_local()
     vectors = np.asarray(model.encode(texts)) @ projection
     return [[float(value) for value in vector] for vector in vectors]
+
+
+def _embed_azure(texts: list[str]) -> list[list[float]]:
+    if not _azure_configured():
+        raise EmbeddingError("no endpoint and key set for the azure encoder")
+
+    url = AZURE_URL.format(endpoint=settings.azure_openai_endpoint, deployment=AZURE_DEPLOYMENT)
+    vectors: list[list[float]] = []
+
+    for start in range(0, len(texts), AZURE_BATCH):
+        batch = texts[start:start + AZURE_BATCH]
+        request = urllib.request.Request(
+            url,
+            data=json.dumps({"input": batch, "dimensions": DIMENSIONS}).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "api-key": settings.azure_openai_api_key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+                body = json.loads(response.read())
+        except urllib.error.HTTPError as exc:
+            raise EmbeddingError(f"azure encoder returned {exc.code}") from exc
+        except Exception as exc:  # noqa: BLE001
+            raise EmbeddingError(f"azure encoder unreachable: {type(exc).__name__}") from exc
+
+        try:
+            # Sorted by the index each item carries, so a chunk can never be
+            # stored against another chunk's vector.
+            items = sorted(body["data"], key=lambda item: item["index"])
+            batch_vectors = [item["embedding"] for item in items]
+        except (KeyError, TypeError) as exc:
+            raise EmbeddingError(f"azure encoder returned an unexpected shape: {exc}") from exc
+
+        if len(batch_vectors) != len(batch):
+            raise EmbeddingError(
+                f"asked the azure encoder for {len(batch)} vectors and received {len(batch_vectors)}"
+            )
+        vectors.extend(batch_vectors)
+
+    return vectors
 
 
 def _embed_vertex(texts: list[str]) -> list[list[float]]:
@@ -231,7 +294,7 @@ def _announce(provider: str) -> None:
         logging.getLogger(__name__).info(
             "retrieval encoder: %s at %d dimensions%s",
             provider, DIMENSIONS,
-            "" if provider == "vertex" else " (local, projected up from 256)",
+            "" if provider != "local" else " (local, projected up from 256)",
         )
 
 
@@ -242,7 +305,12 @@ def embed(texts: list[str]) -> list[list[float]]:
 
     provider = active_provider()
     _announce(provider)
-    vectors = _embed_vertex(texts) if provider == "vertex" else _embed_local(texts)
+    if provider == "azure":
+        vectors = _embed_azure(texts)
+    elif provider == "vertex":
+        vectors = _embed_vertex(texts)
+    else:
+        vectors = _embed_local(texts)
 
     if any(len(vector) != DIMENSIONS for vector in vectors):
         raise EmbeddingError(

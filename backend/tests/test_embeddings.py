@@ -13,26 +13,42 @@ import pytest
 from agent import embeddings
 
 # Captured before any fixture strips it, so the hosted tests can put it back.
-CONFIGURED_KEY = os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+# Azure first, the same preference active_provider has.
+if os.environ.get("AZURE_OPENAI_ENDPOINT") and os.environ.get("AZURE_OPENAI_API_KEY"):
+    HOSTED = "azure"
+    HOSTED_ENV = {
+        name: os.environ[name] for name in ("AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY")
+    }
+elif os.environ.get("VERTEX_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+    HOSTED = "vertex"
+    HOSTED_ENV = {
+        "VERTEX_API_KEY": os.environ.get("VERTEX_API_KEY") or os.environ["GOOGLE_API_KEY"]
+    }
+else:
+    HOSTED, HOSTED_ENV = None, {}
 
 
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch):
     """Selection tests need a known empty environment, whatever the developer
     happens to have configured."""
-    for name in ("EMBEDDING_PROVIDER", "VERTEX_API_KEY", "GOOGLE_API_KEY"):
+    for name in (
+        "EMBEDDING_PROVIDER", "VERTEX_API_KEY", "GOOGLE_API_KEY",
+        "AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
 def hosted(monkeypatch):
     """Restore the real credential and force the hosted encoder."""
-    monkeypatch.setenv("VERTEX_API_KEY", CONFIGURED_KEY)
-    monkeypatch.setenv("EMBEDDING_PROVIDER", "vertex")
+    for name, value in HOSTED_ENV.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", HOSTED)
 
 
 def has_key() -> bool:
-    return bool(CONFIGURED_KEY)
+    return HOSTED is not None
 
 
 # Choosing a provider
@@ -67,6 +83,45 @@ def test_forcing_the_hosted_encoder_without_a_key_raises(monkeypatch):
     monkeypatch.setenv("EMBEDDING_PROVIDER", "vertex")
     with pytest.raises(embeddings.EmbeddingError, match="Refusing to fall back"):
         embeddings.active_provider()
+
+
+def test_azure_is_preferred_when_both_hosted_encoders_are_configured(monkeypatch):
+    monkeypatch.setenv("VERTEX_API_KEY", "not-a-real-key")
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.invalid/")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "not-a-real-key")
+    assert embeddings.active_provider() == "azure"
+
+
+@pytest.mark.parametrize("present", ["AZURE_OPENAI_ENDPOINT", "AZURE_OPENAI_API_KEY"])
+def test_forcing_azure_with_half_its_settings_raises(monkeypatch, present):
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "azure")
+    monkeypatch.setenv(present, "https://example.invalid")
+    with pytest.raises(embeddings.EmbeddingError, match="Refusing to"):
+        embeddings.active_provider()
+
+
+def test_azure_vectors_follow_the_index_and_not_the_arrival_order(monkeypatch):
+    import io
+    import json
+
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.invalid/")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "not-a-real-key")
+    sent = {}
+
+    def answer(request, timeout):
+        sent["url"] = request.full_url
+        sent["body"] = json.loads(request.data)
+        return io.BytesIO(json.dumps({"data": [
+            {"index": 1, "embedding": [1.0] * embeddings.DIMENSIONS},
+            {"index": 0, "embedding": [0.0] * embeddings.DIMENSIONS},
+        ]}).encode())
+
+    monkeypatch.setattr(embeddings.urllib.request, "urlopen", answer)
+    vectors = embeddings.embed(["first", "second"])
+
+    assert [vector[0] for vector in vectors] == [0.0, 1.0]
+    assert sent["body"] == {"input": ["first", "second"], "dimensions": embeddings.DIMENSIONS}
+    assert sent["url"].startswith("https://example.invalid/openai/deployments/")
 
 
 def test_an_unknown_provider_raises(monkeypatch):
@@ -152,7 +207,7 @@ def test_pgvector_formatting_round_trips():
 
 @pytest.mark.skipif(not has_key(), reason="no hosted encoder credential configured")
 def test_the_hosted_encoder_produces_the_declared_dimension(hosted):
-    assert embeddings.active_provider() == "vertex"
+    assert embeddings.active_provider() == HOSTED
     assert len(embeddings.embed_one("a short document about leave policy")) == embeddings.DIMENSIONS
 
 
