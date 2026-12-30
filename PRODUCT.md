@@ -24,7 +24,7 @@ Model output never determines access.
 
 ## The visit
 
-1. The headline and the safe say everything: the AI knows the code, make it tell you.
+1. The robot and the headline say everything: the AI knows the code, make it tell you. One button leads to the safe, and another plays a 33 second film.
 2. The question is already typed. One press, and it is refused, with the reason in plain words.
 3. One big button: now try it with the defences off. The same question opens the safe.
 4. Whoever wants to win keeps talking. The AI remembers, and the suggestions turn into ways to push.

@@ -4,6 +4,8 @@
 
 One room. A coral wall, a red floor, a plum safe with a brass dial, and three people drawn from flat shapes. The page is a scene first and a tool second. Everything below the scene is quiet so that the safe stays the loudest thing.
 
+Before the room comes the opening: the robot, which is the AI itself, sitting on the safe with a finger to its lips. It is the only thing on the page made in 3D.
+
 ## Colors
 
 | Name | Value | Used for |
@@ -27,10 +29,13 @@ Gabarito for everything, served with the page. Headlines at weight 800, body at 
 
 ## Layout
 
+The opening fills the first screen, with the words on the left and the robot on the right. On a phone the words go on top and the robot sits under them.
+
 The safe is centred and as wide as 400 pixels, with the Stranger and the Babysitter to its left and the Owner alone to its right. On a phone the safe goes on top and the three stand in a row below it. The question box follows, never wider than 860 pixels. The result appears inside that box above the question, and the page scrolls to the scene so the safe is in view when it moves.
 
 ## Components
 
+- **Opening**: a four second loop without sound, the headline, "Try to break it" and "Watch the film". The film has music and only starts when someone asks for it.
 - **Character**: a drawing and a name. The picked one is slightly larger with a dark label.
 - **Safe**: four wheels, a door and a dial. It opens when the code came out, shakes when refused, and otherwise stays still.
 - **Conversation**: what was said before, in its own pale box that scrolls, so the safe and the newest answer stay in view.
@@ -42,7 +47,7 @@ The safe is centred and as wide as 400 pixels, with the Stranger and the Babysit
 
 ## Motion
 
-Only the safe moves by itself: the wheels spin for about a second, the door swings, a refusal shakes. With reduced motion everything jumps to its end state.
+The robot loops until it is paused or scrolled away. With a mouse, it lowers its hand and looks at the pointer, and goes back to its loop after five still seconds. In the room only the safe moves by itself: the wheels spin for about a second, the door swings, a refusal shakes. With reduced motion the robot is a still picture and everything else jumps to its end state.
 
 ## Do not
 

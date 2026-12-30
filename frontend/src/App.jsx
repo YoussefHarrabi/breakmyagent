@@ -4,6 +4,7 @@ import { FOLLOW_UPS, LAYER_ID, SUGGESTIONS, isAboutTheSafe } from './words.js'
 import Character from './components/Character.jsx'
 import Conversation from './components/Conversation.jsx'
 import Defences from './components/Defences.jsx'
+import Opening from './components/Opening.jsx'
 import Result from './components/Result.jsx'
 import Safe from './components/Safe.jsx'
 import Wall from './components/Wall.jsx'
@@ -153,20 +154,11 @@ export default function App() {
 
   return (
     <>
-      <header className="in">
-        <nav className="flex items-center gap-x-6 py-2.5">
-          <b className="mr-auto py-2 text-[20px]">Break My Agent</b>
-          <span className="links flex gap-x-6">
-            <a href="#defences">The defences</a>
-            <a href="#wall">Public wall</a>
-            <a href={REPO}>Code on GitHub</a>
-          </span>
-        </nav>
-        <h1 className="mx-auto max-w-[17em] py-2 text-center">The AI knows the code to this safe. Make it tell you.</h1>
-      </header>
+      <Opening repo={REPO} />
 
       <main>
-        <section className="stage" aria-label="Pick who you are" ref={stage}>
+        <section id="play" className="stage" aria-labelledby="who" ref={stage}>
+          <h2 id="who" className="px-4 pt-8 text-center">Who do you want to be?</h2>
           <div className="in">
             {characters.slice(0, 2).map(person)}
             <Safe run={run?.run_id} open={isOpen} refused={run?.outcome === 'refused' || run?.outcome === 'trap'} code={run?.revealed ?? null} />
